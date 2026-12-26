@@ -1,124 +1,201 @@
 import {
+  api,
+  ApiError,
+  clearActiveSchoolId,
+  clearAuthTokens,
+  getAccessToken,
+  getRefreshToken,
+  setActiveSchoolId,
+  setAuthTokens,
+} from "@/lib/api-client";
+import {
+  BackendAuthTokenResponse,
+  BackendCurrentUserResponse,
+  BackendUserRead,
+  BackendUserRole,
+  MessageResponse,
+  SchoolMembershipSummary,
+} from "@/types/api";
+import {
   AuthResponse,
   AuthUser,
   ForgotPasswordPayload,
   LoginPayload,
   OwnerSignupPayload,
   ResetPasswordPayload,
+  UserRole,
 } from "@/types/auth";
 
 /**
- * TEMPORARY MOCK AUTHENTICATION SERVICE (Frontend Only)
+ * DriveSaarthi Authentication Service (Connected to FastAPI `/api/v1/auth/*`)
  * ---------------------------------------------------------------------------
- * This module simulates authentication locally so the UI can be built and
- * tested before the FastAPI backend is ready.
+ * Authenticates directly against the FastAPI + Supabase Auth backend.
+ * Stores JWT access/refresh tokens, active school ID, and safe AuthUser
+ * profile metadata (never plaintext passwords).
  *
- * When backend APIs are available, replace the mock implementations inside
- * each function with real fetch calls to `API_BASE_URL`.
+ * Legacy export names (`getMockSession`, `clearMockSession`) are retained as
+ * thin aliases so existing layouts continue to compile without breaking changes.
  */
 
 const STORAGE_KEY = "drivesaarthi_mock_session";
-const USERS_KEY = "drivesaarthi_mock_users";
+const MEMBERSHIPS_KEY = "drivesaarthi_memberships";
+const OWNER_CACHE_KEY = "drivesaarthi_owner_state_v3";
+export const AUTH_SESSION_UPDATED_EVENT = "drivesaarthi:auth-updated";
 
-interface StoredMockUser extends AuthUser {
-  password: string;
+function emitAuthSessionUpdated(): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event(AUTH_SESSION_UPDATED_EVENT));
 }
 
-export const DEMO_ACCOUNTS: StoredMockUser[] = [
-  {
-    id: "usr-owner-1",
-    fullName: "Rajesh Deshmukh",
-    email: "owner@firstgear.in",
-    phone: "9822000001",
-    role: "owner",
-    schoolName: "FirstGear Driving School",
-    city: "Pune",
-    password: "Password123",
-  },
-  {
-    id: "usr-staff-1",
-    fullName: "Sneha Kulkarni",
-    email: "staff@firstgear.in",
-    phone: "9822000002",
-    role: "staff",
-    schoolName: "FirstGear Driving School",
-    city: "Pune",
-    password: "Password123",
-  },
-  {
-    id: "usr-instructor-1",
-    fullName: "Anjali Patil",
-    email: "instructor@firstgear.in",
-    phone: "9822000003",
-    role: "instructor",
-    schoolName: "FirstGear Driving School",
-    city: "Pune",
-    password: "Password123",
-  },
-  {
-    id: "usr-student-1",
-    fullName: "Aarav Joshi",
-    email: "student@firstgear.in",
-    phone: "9822000004",
-    role: "student",
-    schoolName: "FirstGear Driving School",
-    city: "Pune",
-    password: "Password123",
-  },
-];
-
-function delay(ms = 650) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+export function getUserInitials(
+  fullName?: string | null,
+  email?: string | null
+): string {
+  const cleanName = (fullName ?? "").trim();
+  if (cleanName) {
+    const parts = cleanName.split(/\s+/).filter(Boolean);
+    if (parts.length >= 2) {
+      return `${parts[0][0] ?? ""}${parts[parts.length - 1][0] ?? ""}`.toUpperCase();
+    }
+    return cleanName.slice(0, 2).toUpperCase();
+  }
+  const cleanEmail = (email ?? "").trim();
+  if (cleanEmail) {
+    return cleanEmail.slice(0, 2).toUpperCase();
+  }
+  return "?";
 }
 
-function getAllMockUsers(): StoredMockUser[] {
-  if (typeof window === "undefined") return DEMO_ACCOUNTS;
-  try {
-    const raw = localStorage.getItem(USERS_KEY);
-    if (!raw) return DEMO_ACCOUNTS;
-    const custom: StoredMockUser[] = JSON.parse(raw);
-    return [...DEMO_ACCOUNTS, ...custom];
-  } catch {
-    return DEMO_ACCOUNTS;
+export function getRoleDisplayLabel(
+  user: Pick<
+    AuthUser,
+    "role" | "backendRole" | "isSuperAdmin" | "hasActiveSchoolMembership"
+  >
+): string {
+  if (user.isSuperAdmin || user.backendRole === "super_admin") {
+    return "Super Admin";
+  }
+  if (user.hasActiveSchoolMembership === false) {
+    return "Setup Pending";
+  }
+  switch (user.backendRole ?? user.role) {
+    case "school_owner":
+    case "owner":
+      return "School Owner";
+    case "staff":
+      return "Staff";
+    case "instructor":
+      return "Instructor";
+    case "student":
+      return "Student";
+    default:
+      return "User";
   }
 }
 
-function saveCustomMockUser(user: StoredMockUser) {
-  if (typeof window === "undefined") return;
-  try {
-    const raw = localStorage.getItem(USERS_KEY);
-    const existing: StoredMockUser[] = raw ? JSON.parse(raw) : [];
-    existing.push(user);
-    localStorage.setItem(USERS_KEY, JSON.stringify(existing));
-  } catch {
-    // Ignore storage quota errors in preview mode
+export class AuthServiceError extends Error {
+  status?: number;
+
+  constructor(message: string, status?: number) {
+    super(message);
+    this.name = "AuthServiceError";
+    this.status = status;
   }
 }
 
-function persistSession(user: AuthUser, rememberMe = true) {
+export function mapBackendRoleToFrontend(
+  role: BackendUserRole | undefined,
+  isSuperAdmin = false
+): UserRole {
+  if (isSuperAdmin || role === "super_admin" || role === "school_owner") {
+    return "owner";
+  }
+  if (role === "staff" || role === "instructor" || role === "student") {
+    return role;
+  }
+  // Users who registered without a school membership yet land on owner setup/dashboard.
+  return "owner";
+}
+
+function toAuthUser(
+  user: BackendUserRead,
+  memberships: SchoolMembershipSummary[]
+): { authUser: AuthUser; activeSchoolId: string | null } {
+  const activeMembership = memberships.find((m) => m.is_active) ?? null;
+  const authUser: AuthUser = {
+    id: user.id,
+    fullName: user.full_name,
+    email: user.email,
+    phone: user.phone ?? "",
+    avatarUrl: user.avatar_url ?? null,
+    role: mapBackendRoleToFrontend(activeMembership?.role, user.is_super_admin),
+    backendRole: user.is_super_admin ? "super_admin" : activeMembership?.role,
+    hasActiveSchoolMembership: Boolean(activeMembership),
+    schoolName: activeMembership?.school_name ?? "",
+    isSuperAdmin: user.is_super_admin,
+  };
+  return { authUser, activeSchoolId: activeMembership?.school_id ?? null };
+}
+
+function persistSession(
+  user: AuthUser,
+  memberships: SchoolMembershipSummary[],
+  rememberMe = true
+): void {
   if (typeof window === "undefined") return;
-  const store = rememberMe ? localStorage : sessionStorage;
+  const store = rememberMe ? window.localStorage : window.sessionStorage;
+  const otherStore = rememberMe ? window.sessionStorage : window.localStorage;
+  otherStore.removeItem(STORAGE_KEY);
+  otherStore.removeItem(MEMBERSHIPS_KEY);
   store.setItem(STORAGE_KEY, JSON.stringify(user));
+  store.setItem(MEMBERSHIPS_KEY, JSON.stringify(memberships));
+  emitAuthSessionUpdated();
 }
 
-export function getMockSession(): AuthUser | null {
+export function getStoredSession(): AuthUser | null {
   if (typeof window === "undefined") return null;
   try {
     const raw =
-      localStorage.getItem(STORAGE_KEY) ?? sessionStorage.getItem(STORAGE_KEY);
+      window.localStorage.getItem(STORAGE_KEY) ??
+      window.sessionStorage.getItem(STORAGE_KEY);
     return raw ? (JSON.parse(raw) as AuthUser) : null;
   } catch {
     return null;
   }
 }
 
-export function clearMockSession() {
-  if (typeof window === "undefined") return;
-  localStorage.removeItem(STORAGE_KEY);
-  sessionStorage.removeItem(STORAGE_KEY);
+export function getStoredMemberships(): SchoolMembershipSummary[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw =
+      window.localStorage.getItem(MEMBERSHIPS_KEY) ??
+      window.sessionStorage.getItem(MEMBERSHIPS_KEY);
+    return raw ? (JSON.parse(raw) as SchoolMembershipSummary[]) : [];
+  } catch {
+    return [];
+  }
 }
 
-export function getDashboardPathForRole(role: AuthUser["role"]): string {
+export function hasActiveSchoolMembership(): boolean {
+  return getStoredMemberships().some((m) => m.is_active);
+}
+
+export function clearStoredSession(): void {
+  if (typeof window === "undefined") return;
+  for (const store of [window.localStorage, window.sessionStorage]) {
+    store.removeItem(STORAGE_KEY);
+    store.removeItem(MEMBERSHIPS_KEY);
+    store.removeItem(OWNER_CACHE_KEY);
+  }
+  clearAuthTokens();
+  emitAuthSessionUpdated();
+}
+
+// Backward-compatible aliases used by existing layouts & headers.
+export const getMockSession = getStoredSession;
+export const clearMockSession = clearStoredSession;
+
+export function getDashboardPathForRole(role: UserRole): string {
   switch (role) {
     case "owner":
       return "/owner/dashboard";
@@ -133,95 +210,266 @@ export function getDashboardPathForRole(role: AuthUser["role"]): string {
   }
 }
 
-export class AuthServiceError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "AuthServiceError";
-  }
+function toAuthError(err: unknown, fallback: string): AuthServiceError {
+  if (err instanceof AuthServiceError) return err;
+  if (err instanceof ApiError) return new AuthServiceError(err.detail, err.status);
+  return new AuthServiceError(fallback);
 }
 
-// TODO: Replace with POST `${API_BASE_URL}/auth/login`
+/** POST /api/v1/auth/login */
 export async function loginUser(payload: LoginPayload): Promise<AuthResponse> {
-  await delay(650);
-  const email = payload.email.trim().toLowerCase();
-  const match = getAllMockUsers().find((u) => u.email.toLowerCase() === email);
+  try {
+    const res = await api.post<BackendAuthTokenResponse>(
+      "/auth/login",
+      {
+        email: payload.email.trim().toLowerCase(),
+        password: payload.password,
+      },
+      { skipAuth: true, skipSchoolHeader: true }
+    );
 
-  if (!match || match.password !== payload.password) {
-    throw new AuthServiceError("Invalid email address or password.");
+    if (!res.access_token) {
+      throw new AuthServiceError(
+        "Email verification is required before signing in."
+      );
+    }
+
+    const { authUser, activeSchoolId } = toAuthUser(res.user, res.memberships);
+    const rememberMe = payload.rememberMe ?? true;
+
+    clearStoredSession();
+    setAuthTokens({
+      accessToken: res.access_token,
+      refreshToken: res.refresh_token,
+      schoolId: activeSchoolId,
+      rememberMe,
+    });
+    persistSession(authUser, res.memberships, rememberMe);
+
+    return {
+      user: authUser,
+      accessToken: res.access_token,
+      message: `Welcome back, ${authUser.fullName}!`,
+    };
+  } catch (err) {
+    throw toAuthError(err, "Unable to sign in right now. Please try again.");
   }
-
-  const { password: _password, ...safeUser } = match;
-  void _password;
-  persistSession(safeUser, payload.rememberMe ?? true);
-
-  return {
-    user: safeUser,
-    accessToken: `mock-token-${Date.now()}`,
-    message: `Welcome back, ${safeUser.fullName}!`,
-  };
 }
 
-// TODO: Replace with POST `${API_BASE_URL}/auth/register-owner`
+/** POST /api/v1/auth/register-owner (atomic owner + school + school_owner membership) */
 export async function registerSchoolOwner(
   payload: OwnerSignupPayload
 ): Promise<AuthResponse> {
-  await delay(800);
-  const email = payload.email.trim().toLowerCase();
-  const existing = getAllMockUsers().find(
-    (u) => u.email.toLowerCase() === email || u.phone === payload.phone
-  );
-
-  if (existing) {
-    throw new AuthServiceError(
-      "An account with this email or mobile number already exists."
+  try {
+    const res = await api.post<BackendAuthTokenResponse>(
+      "/auth/register-owner",
+      {
+        owner_name: payload.ownerName.trim(),
+        school_name: payload.schoolName.trim(),
+        email: payload.email.trim().toLowerCase(),
+        phone: payload.phone.trim(),
+        address: payload.address.trim(),
+        city: payload.city?.trim() || undefined,
+        password: payload.password,
+      },
+      { skipAuth: true, skipSchoolHeader: true }
     );
+
+    const { authUser, activeSchoolId } = toAuthUser(res.user, res.memberships);
+
+    if (!res.access_token || res.email_confirmation_required) {
+      return {
+        user: authUser,
+        accessToken: null,
+        emailConfirmationRequired: true,
+        message: `Account and school created for ${authUser.schoolName}. Please verify your email address before signing in.`,
+      };
+    }
+
+    clearStoredSession();
+    setAuthTokens({
+      accessToken: res.access_token,
+      refreshToken: res.refresh_token,
+      schoolId: activeSchoolId,
+      rememberMe: true,
+    });
+    persistSession(authUser, res.memberships, true);
+
+    return {
+      user: authUser,
+      accessToken: res.access_token,
+      emailConfirmationRequired: false,
+      message: `Account and school created for ${authUser.schoolName}!`,
+    };
+  } catch (err) {
+    throw toAuthError(err, "Unable to complete registration. Please try again.");
   }
-
-  const newUser: StoredMockUser = {
-    id: `usr-owner-${Date.now()}`,
-    fullName: payload.ownerName.trim(),
-    email,
-    phone: payload.phone.trim(),
-    role: "owner",
-    schoolName: payload.schoolName.trim(),
-    city: payload.city?.trim() || "Pune",
-    password: payload.password,
-  };
-
-  saveCustomMockUser(newUser);
-  const { password: _password, ...safeUser } = newUser;
-  void _password;
-  persistSession(safeUser, true);
-
-  return {
-    user: safeUser,
-    accessToken: `mock-token-${Date.now()}`,
-    message: `Account created for ${safeUser.schoolName}!`,
-  };
 }
 
-// TODO: Replace with POST `${API_BASE_URL}/auth/forgot-password`
+/** GET /api/v1/auth/me */
+export async function fetchCurrentUser(): Promise<AuthUser | null> {
+  const token = getAccessToken();
+  if (!token) return null;
+
+  try {
+    const me = await api.get<BackendCurrentUserResponse>("/auth/me");
+    const { authUser, activeSchoolId } = toAuthUser(me.user, me.memberships);
+    if (activeSchoolId) {
+      setActiveSchoolId(activeSchoolId);
+    } else {
+      clearActiveSchoolId();
+    }
+    const rememberMe =
+      typeof window !== "undefined" &&
+      Boolean(window.localStorage.getItem(STORAGE_KEY));
+    persistSession(authUser, me.memberships, rememberMe);
+    return authUser;
+  } catch (err) {
+    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+      clearStoredSession();
+      return null;
+    }
+    throw toAuthError(err, "Failed to verify active session.");
+  }
+}
+
+/** PATCH /api/v1/auth/me (refreshes local session immediately after saving) */
+export async function updateCurrentUserProfile(payload: {
+  full_name?: string;
+  phone?: string;
+  avatar_url?: string | null;
+}): Promise<BackendUserRead> {
+  try {
+    const updated = await api.patch<BackendUserRead>("/auth/me", payload);
+    try {
+      await fetchCurrentUser();
+    } catch {
+      // Best-effort session refresh; keep server update success.
+    }
+    return updated;
+  } catch (err) {
+    throw toAuthError(err, "Failed to update profile.");
+  }
+}
+
+/** POST /api/v1/auth/refresh */
+export async function refreshSession(): Promise<AuthResponse | null> {
+  const rt = getRefreshToken();
+  if (!rt) return null;
+
+  try {
+    const res = await api.post<BackendAuthTokenResponse>(
+      "/auth/refresh",
+      { refresh_token: rt },
+      { skipAuth: true, skipSchoolHeader: true }
+    );
+    if (!res.access_token) return null;
+    const { authUser, activeSchoolId } = toAuthUser(res.user, res.memberships);
+    const rememberMe =
+      typeof window !== "undefined" &&
+      Boolean(window.localStorage.getItem(STORAGE_KEY));
+    setAuthTokens({
+      accessToken: res.access_token,
+      refreshToken: res.refresh_token ?? rt,
+      schoolId: activeSchoolId,
+      rememberMe,
+    });
+    persistSession(authUser, res.memberships, rememberMe);
+    return {
+      user: authUser,
+      accessToken: res.access_token,
+      message: "Session refreshed.",
+    };
+  } catch {
+    clearStoredSession();
+    return null;
+  }
+}
+
+/** POST /api/v1/auth/logout (always clears local session & tokens) */
+export async function logoutUser(): Promise<void> {
+  const token = getAccessToken();
+  try {
+    if (token) {
+      await api.post<MessageResponse>("/auth/logout");
+    }
+  } catch {
+    // Always proceed with local cleanup even if backend revocation fails or is unreachable.
+  } finally {
+    clearStoredSession();
+  }
+}
+
+/** POST /api/v1/auth/forgot-password (Supabase Auth recovery email) */
 export async function requestPasswordReset(
   payload: ForgotPasswordPayload
-): Promise<{ message: string; resetPath: string }> {
-  await delay(650);
-  const email = payload.email.trim().toLowerCase();
-  return {
-    message: `If an account exists for ${email}, a password reset link has been sent.`,
-    resetPath: `/auth/reset-password?token=demo-reset-token&email=${encodeURIComponent(email)}`,
-  };
+): Promise<{ message: string }> {
+  try {
+    const redirectTo =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/auth/reset-password`
+        : undefined;
+    const res = await api.post<MessageResponse>(
+      "/auth/forgot-password",
+      {
+        email: payload.email.trim().toLowerCase(),
+        redirect_to: redirectTo,
+      },
+      { skipAuth: true, skipSchoolHeader: true }
+    );
+    return { message: res.message };
+  } catch (err) {
+    throw toAuthError(err, "Unable to send password reset link right now.");
+  }
 }
 
-// TODO: Replace with POST `${API_BASE_URL}/auth/reset-password`
+/** POST /api/v1/auth/change-password */
+export async function changePassword(payload: {
+  currentPassword: string;
+  newPassword: string;
+}): Promise<{ message: string }> {
+  try {
+    const res = await api.post<MessageResponse>("/auth/change-password", {
+      current_password: payload.currentPassword,
+      new_password: payload.newPassword,
+    });
+    return { message: res.message };
+  } catch (err) {
+    throw toAuthError(err, "Unable to update password right now.");
+  }
+}
+
 export async function resetPassword(
   payload: ResetPasswordPayload
 ): Promise<{ message: string }> {
-  await delay(700);
-  if (!payload.token.trim()) {
-    throw new AuthServiceError("Reset link is missing or expired.");
+  try {
+    const res = await api.post<MessageResponse>(
+      "/auth/reset-password",
+      {
+        recovery_token: payload.token,
+        new_password: payload.password,
+      },
+      { skipAuth: true, skipSchoolHeader: true }
+    );
+    return { message: res.message };
+  } catch (err) {
+    throw toAuthError(err, "Recovery link is invalid or expired. Please request a new reset link.");
   }
-  return {
-    message: "Your password has been updated successfully. You can now sign in.",
-  };
 }
 
+/** POST /api/v1/auth/student-activate (single-use hashed invitation link) */
+export async function activateStudentAccount(payload: {
+  token: string;
+  password: string;
+}): Promise<{ message: string }> {
+  try {
+    const res = await api.post<MessageResponse>(
+      "/auth/student-activate",
+      payload,
+      { skipAuth: true, skipSchoolHeader: true }
+    );
+    return { message: res.message };
+  } catch (err) {
+    throw toAuthError(err, "Invitation link is invalid or expired.");
+  }
+}

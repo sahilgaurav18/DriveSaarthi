@@ -1,88 +1,94 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { AlertCircle, CheckCircle2, Send } from "lucide-react";
+import { api, ApiError } from "@/lib/api-client";
 import { COURSE_SUMMARY } from "./data";
+
+interface PublicSchoolOption {
+  id: string;
+  name: string;
+  slug: string;
+  city: string | null;
+}
+
+interface PublicEnquiryResponse {
+  id: string;
+  school_id: string;
+  school_name: string;
+  reference: string;
+  message: string;
+}
 
 const inputCls =
   "mt-1.5 h-10 w-full rounded-lg border border-slate-300 bg-white px-3 text-sm text-[#101D32] outline-none transition-colors focus:border-[#176B87] focus:ring-2 focus:ring-[#176B87]/15";
 
 export function ContactEnquirySection() {
+  const [schools, setSchools] = useState<PublicSchoolOption[]>([]);
+  const [schoolId, setSchoolId] = useState("");
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [course, setCourse] = useState<string>(COURSE_SUMMARY[1].name);
   const [notes, setNotes] = useState("");
+  const [website, setWebsite] = useState(""); // Honeypot spam trap
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [submittedRef, setSubmittedRef] = useState<string | null>(null);
+  const [submittedRef, setSubmittedRef] = useState<{ ref: string; schoolName: string } | null>(null);
+
+  useEffect(() => {
+    void api
+      .get<PublicSchoolOption[]>("/public/schools", { skipAuth: true, skipSchoolHeader: true })
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          setSchools(list);
+          setSchoolId(list[0].id);
+        }
+      })
+      .catch(() => {
+        // Keep form usable; backend picks default active school if reachable on submit.
+      });
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!name.trim()) return setError("Please enter your full name.");
+    if (!name.trim() || name.trim().length < 2) {
+      return setError("Please enter your full name.");
+    }
     const digits = phone.replace(/\D/g, "");
-    if (!/^\d{10}$/.test(digits)) {
+    if (!/^\d{10,15}$/.test(digits)) {
       return setError("Please enter a valid 10-digit mobile number.");
     }
 
     setSubmitting(true);
     try {
-      // Dynamic import keeps the initial landing page JS bundle minimal.
-      const { getTodayISO, loadOwnerState, saveOwnerState } = await import(
-        "@/services/owner-mock.service"
+      const res = await api.post<PublicEnquiryResponse>(
+        "/public/enquiries",
+        {
+          school_id: schoolId || undefined,
+          full_name: name.trim(),
+          phone: digits,
+          email: email.trim() || undefined,
+          course_name: course,
+          notes: notes.trim() || undefined,
+          website: website || undefined,
+        },
+        { skipAuth: true, skipSchoolHeader: true }
       );
-      const state = loadOwnerState();
-      const matchedCourse =
-        state.courses.find((c) => c.name === course) ?? state.courses[0];
-      const today = getTodayISO();
-      const id = `INQ-${Date.now().toString(36).toUpperCase().slice(-5)}`;
 
-      saveOwnerState({
-        ...state,
-        inquiries: [
-          {
-            id,
-            name: name.trim(),
-            phone: digits,
-            email: email.trim(),
-            courseId: matchedCourse?.id ?? "",
-            courseInterest: matchedCourse?.name ?? course,
-            source: "Website",
-            followUpDate: today,
-            notes: notes.trim() || "Online enquiry submitted from landing page.",
-            status: "New",
-            createdAt: today,
-            history: [
-              {
-                id: `IH-${Date.now()}`,
-                date: today,
-                note: notes.trim() || "Submitted online enquiry from landing page.",
-                status: "New",
-              },
-            ],
-          },
-          ...state.inquiries,
-        ],
-        activities: [
-          {
-            id: `ACT-${Date.now()}`,
-            kind: "inquiry",
-            title: "Website enquiry received",
-            detail: `${name.trim()} • ${matchedCourse?.name ?? course}`,
-            timestamp: "Just now",
-          },
-          ...state.activities.slice(0, 19),
-        ],
-      });
-
-      setSubmittedRef(id);
+      setSubmittedRef({ ref: res.reference, schoolName: res.school_name });
       setName("");
       setPhone("");
       setEmail("");
       setNotes("");
-    } catch {
-      setError("Could not save enquiry locally. Please try again.");
+      setWebsite("");
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setError(err.detail);
+      } else {
+        setError("Could not submit enquiry right now. Please try again.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -102,9 +108,8 @@ export function ContactEnquirySection() {
             </span>
           </h2>
           <p className="mt-3 text-base leading-relaxed text-slate-600">
-            Submit a demo enquiry below. In this frontend preview, submissions
-            are saved to browser storage so you can view and convert them inside
-            the Owner and Staff Enquiries dashboards.
+            Submit an enquiry below and it goes straight to the selected driving
+            school&apos;s Owner and Staff Enquiries dashboard for prompt follow-up.
           </p>
           <p className="mt-5 rounded-lg border border-slate-200 bg-[#F5F7FA] p-4 text-xs leading-relaxed text-slate-600">
             Update this section with your driving school&apos;s official phone
@@ -119,11 +124,11 @@ export function ContactEnquirySection() {
               <div className="py-6 text-center">
                 <CheckCircle2 className="mx-auto h-10 w-10 text-[#176B87]" />
                 <h3 className="mt-3 font-heading text-lg font-bold text-[#101D32]">
-                  Enquiry recorded ({submittedRef})
+                  Enquiry submitted ({submittedRef.ref})
                 </h3>
                 <p className="mt-1.5 text-sm text-slate-600">
-                  Saved in local demo storage. Sign in as Owner or Staff to
-                  manage it under <strong>Enquiries</strong>.
+                  Your enquiry has been sent to <strong>{submittedRef.schoolName}</strong>.
+                  Their team will reach out to you shortly.
                 </p>
                 <button
                   type="button"
@@ -140,6 +145,37 @@ export function ContactEnquirySection() {
                     <AlertCircle className="h-4 w-4 shrink-0" />
                     {error}
                   </p>
+                )}
+
+                {/* Honeypot anti-spam field */}
+                <input
+                  type="text"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={website}
+                  onChange={(e) => setWebsite(e.target.value)}
+                  className="hidden"
+                  aria-hidden="true"
+                />
+
+                {schools.length > 1 && (
+                  <div>
+                    <label htmlFor="enq-school" className="text-xs font-semibold text-[#101D32]">
+                      Driving School *
+                    </label>
+                    <select
+                      id="enq-school"
+                      value={schoolId}
+                      onChange={(e) => setSchoolId(e.target.value)}
+                      className={inputCls}
+                    >
+                      {schools.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}{s.city ? ` (${s.city})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                 )}
 
                 <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -224,7 +260,7 @@ export function ContactEnquirySection() {
                   className="inline-flex h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#101D32] px-6 text-sm font-bold text-white transition-colors hover:bg-[#176B87] disabled:opacity-60"
                 >
                   <Send className="h-4 w-4 text-[#F2A541]" />
-                  <span>{submitting ? "Saving..." : "Submit Enquiry"}</span>
+                  <span>{submitting ? "Submitting..." : "Submit Enquiry"}</span>
                 </button>
               </form>
             )}

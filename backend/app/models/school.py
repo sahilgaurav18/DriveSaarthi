@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING
 
 from sqlalchemy import (
@@ -12,10 +13,13 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
+    Numeric,
+    SmallInteger,
     String,
     Text,
     UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -29,6 +33,7 @@ from app.models.base import (
 )
 
 if TYPE_CHECKING:
+    from app.models.owner import Owner
     from app.models.user import User
 
 
@@ -41,6 +46,14 @@ class School(Base, UUIDPrimaryKeyMixin, TimestampMixin):
             "subscription_status IN ('trial', 'active', 'past_due', 'suspended', 'cancelled')",
             name="subscription_status_valid",
         ),
+        CheckConstraint("lesson_open_hour >= 0 AND lesson_open_hour <= 23", name="lesson_open_hour_range"),
+        CheckConstraint(
+            "lesson_close_hour >= 1 AND lesson_close_hour <= 24 AND lesson_close_hour > lesson_open_hour",
+            name="lesson_close_hour_valid",
+        ),
+        CheckConstraint("late_cancel_hours >= 0 AND late_cancel_hours <= 72", name="late_cancel_hours_range"),
+        CheckConstraint("extra_lesson_fee >= 0", name="extra_lesson_fee_non_negative"),
+        CheckConstraint("default_gst_rate >= 0 AND default_gst_rate <= 28", name="default_gst_rate_range"),
     )
 
     name: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -60,8 +73,21 @@ class School(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         default=SubscriptionStatus.TRIAL.value,
         nullable=False,
     )
+    lesson_open_hour: Mapped[int] = mapped_column(SmallInteger, default=6, server_default=text("6"), nullable=False)
+    lesson_close_hour: Mapped[int] = mapped_column(SmallInteger, default=20, server_default=text("20"), nullable=False)
+    operating_timezone: Mapped[str] = mapped_column(String(40), default="Asia/Kolkata", server_default=text("'Asia/Kolkata'"), nullable=False)
+    late_cancel_hours: Mapped[int] = mapped_column(SmallInteger, default=3, server_default=text("3"), nullable=False)
+    extra_lesson_fee: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal("450.00"), server_default=text("450.00"), nullable=False)
+    default_gst_rate: Mapped[Decimal] = mapped_column(Numeric(5, 2), default=Decimal("18.00"), server_default=text("18.00"), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False, index=True)
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("owner.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
+    owner: Mapped[Owner | None] = relationship("Owner", back_populates="schools")
     members: Mapped[list[SchoolMember]] = relationship(
         "SchoolMember",
         back_populates="school",

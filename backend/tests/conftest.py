@@ -180,6 +180,31 @@ def mock_auth_transport(token_factory: Callable[..., str]) -> httpx.MockTranspor
             )
         if request.url.path.endswith("/auth/v1/logout"):
             return httpx.Response(204)
+        if request.url.path.endswith("/auth/v1/recover"):
+            return httpx.Response(200, json={})
+        if request.url.path.endswith("/auth/v1/user"):
+            auth_hdr = request.headers.get("authorization", "")
+            if "expired" in auth_hdr or "invalid" in auth_hdr:
+                return httpx.Response(401, json={"message": "Invalid token"})
+            return httpx.Response(200, json={"id": str(uuid.uuid4()), "email": "recovered@school.in"})
+        if request.url.path.endswith("/auth/v1/admin/users") and request.method == "POST":
+            import json
+
+            body = json.loads(request.content.decode())
+            uid = uuid.uuid5(uuid.NAMESPACE_DNS, body["email"])
+            return httpx.Response(
+                200,
+                json={
+                    "id": str(uid),
+                    "email": body["email"],
+                    "user_metadata": body.get("user_metadata", {}),
+                },
+            )
+        if "/auth/v1/admin/users/" in request.url.path and request.method == "PUT":
+            uid = request.url.path.rsplit("/", 1)[-1]
+            return httpx.Response(200, json={"id": uid})
+        if "/auth/v1/admin/users/" in request.url.path and request.method == "DELETE":
+            return httpx.Response(200, json={})
         return httpx.Response(404, json={"message": "Not mocked"})
 
     return httpx.MockTransport(_handler)

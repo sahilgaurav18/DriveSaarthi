@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Literal
 
 from pydantic import field_validator
@@ -13,7 +14,7 @@ class Settings(BaseSettings):
     """Centralized, validated environment configuration for DriveSaarthi."""
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=Path(__file__).resolve().parents[2] / ".env",
         env_file_encoding="utf-8",
         case_sensitive=False,
         extra="ignore",
@@ -53,7 +54,7 @@ class Settings(BaseSettings):
     MAX_UPLOAD_SIZE_BYTES: int = 10 * 1024 * 1024  # 10 MB
 
     # CORS
-    ALLOWED_ORIGINS: str | list[str] = "http://localhost:3000,http://127.0.0.1:3000"
+    ALLOWED_ORIGINS: str | list[str] = "http://localhost:3000,http://127.0.0.1:3000,http://localhost:3001,http://127.0.0.1:3001"
 
     @field_validator("API_PREFIX")
     @classmethod

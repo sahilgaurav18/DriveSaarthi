@@ -8,36 +8,98 @@ import { OwnerHeader } from "@/components/owner/OwnerHeader";
 import { OwnerSidebar } from "@/components/owner/OwnerSidebar";
 import { OwnerStoreProvider } from "@/components/owner/OwnerStoreProvider";
 import { QuickActionModals } from "@/components/owner/QuickActionModals";
+import { SchoolSetupGate } from "@/components/owner/SchoolSetupGate";
 import { ToastStack } from "@/components/owner/ToastStack";
-import { getDashboardPathForRole, getMockSession } from "@/services/auth.service";
+import { getAccessToken } from "@/lib/api-client";
+import {
+  AUTH_SESSION_UPDATED_EVENT,
+  fetchCurrentUser,
+  getDashboardPathForRole,
+  getMockSession,
+  getStoredSession,
+  hasActiveSchoolMembership,
+} from "@/services/auth.service";
+import { AuthUser } from "@/types/auth";
 
 const SIDEBAR_PREF_KEY = "drivesaarthi_owner_sidebar_collapsed";
 
 export default function OwnerLayout({ children }: { children: React.ReactNode }) {
   const router = useRouter();
   const [authChecked, setAuthChecked] = useState(false);
+  const [activeUser, setActiveUser] = useState<AuthUser | null>(null);
+  const [needsSchoolSetup, setNeedsSchoolSetup] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   useEffect(() => {
-    const session = getMockSession();
-    if (!session) {
-      router.replace("/auth/login");
-      return;
-    }
-    if (session.role !== "owner") {
-      router.replace(getDashboardPathForRole(session.role));
-      return;
-    }
-    try {
-      if (window.localStorage.getItem(SIDEBAR_PREF_KEY) === "1") {
-        setSidebarCollapsed(true);
+    let active = true;
+
+    async function verifySession() {
+      const token = getAccessToken();
+      let session: AuthUser | null = token ? null : getMockSession();
+
+      if (token) {
+        try {
+          session = await fetchCurrentUser();
+        } catch {
+          // Network or server unavailable — only keep cached session if a token exists.
+          session = getMockSession();
+        }
       }
-    } catch {
-      // Ignore storage read errors
+
+      if (!active) return;
+
+      if (!session) {
+        setActiveUser(null);
+        router.replace("/auth/login");
+        return;
+      }
+      if (session.role !== "owner") {
+        router.replace(getDashboardPathForRole(session.role));
+        return;
+      }
+      setActiveUser(session);
+      setNeedsSchoolSetup(
+        Boolean(token) && !session.isSuperAdmin && !hasActiveSchoolMembership()
+      );
+      try {
+        if (window.localStorage.getItem(SIDEBAR_PREF_KEY) === "1") {
+          setSidebarCollapsed(true);
+        }
+      } catch {
+        // Ignore storage read errors
+      }
+      setAuthChecked(true);
     }
-    setAuthChecked(true);
+
+    verifySession();
+    return () => {
+      active = false;
+    };
   }, [router]);
+
+  useEffect(() => {
+    const syncAuth = () => {
+      const latest = getStoredSession();
+      if (!latest) {
+        setActiveUser(null);
+        if (authChecked) router.replace("/auth/login");
+        return;
+      }
+      setActiveUser(latest);
+      setNeedsSchoolSetup(
+        Boolean(getAccessToken()) &&
+          !latest.isSuperAdmin &&
+          !hasActiveSchoolMembership()
+      );
+    };
+    window.addEventListener(AUTH_SESSION_UPDATED_EVENT, syncAuth);
+    window.addEventListener("storage", syncAuth);
+    return () => {
+      window.removeEventListener(AUTH_SESSION_UPDATED_EVENT, syncAuth);
+      window.removeEventListener("storage", syncAuth);
+    };
+  }, [authChecked, router]);
 
   const handleToggleCollapse = () => {
     setSidebarCollapsed((prev) => {
@@ -62,19 +124,36 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
     );
   }
 
+  if (needsSchoolSetup && activeUser) {
+    return (
+      <SchoolSetupGate
+        user={activeUser}
+        onComplete={(updatedUser) => {
+          setActiveUser(updatedUser);
+          setNeedsSchoolSetup(!updatedUser.isSuperAdmin && !hasActiveSchoolMembership());
+        }}
+        onSignedOut={() => router.replace("/auth/login")}
+      />
+    );
+  }
+
   return (
     <MotionConfig reducedMotion="user">
       <OwnerStoreProvider>
-        <div className="flex min-h-screen w-full overflow-x-hidden bg-[#F8FAFC] text-[#101D32]">
+        <div className="flex min-h-screen w-full overflow-x-hidden bg-[#F5F7FB] text-[#172B4D]">
           <OwnerSidebar
             collapsed={sidebarCollapsed}
             mobileOpen={mobileMenuOpen}
             onToggleCollapse={handleToggleCollapse}
             onCloseMobile={() => setMobileMenuOpen(false)}
+            currentUser={activeUser}
           />
 
           <div className="flex min-w-0 flex-1 flex-col">
-            <OwnerHeader onOpenMobileMenu={() => setMobileMenuOpen(true)} />
+            <OwnerHeader
+              onOpenMobileMenu={() => setMobileMenuOpen(true)}
+              currentUser={activeUser}
+            />
             <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 print:max-w-none print:p-0 sm:px-6 lg:px-7">
               {children}
             </main>
@@ -87,4 +166,3 @@ export default function OwnerLayout({ children }: { children: React.ReactNode })
     </MotionConfig>
   );
 }
-

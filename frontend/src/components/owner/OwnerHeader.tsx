@@ -7,25 +7,28 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   Bell,
   Check,
-  ChevronDown,
   ChevronRight,
-  LogOut,
   Menu,
   Search,
-  Settings,
-  User,
   X,
 } from "lucide-react";
-import { clearMockSession, getMockSession } from "@/services/auth.service";
+import { UserProfileMenu } from "@/components/shared/UserProfileMenu";
+import {
+  AUTH_SESSION_UPDATED_EVENT,
+  getStoredSession,
+  logoutUser,
+} from "@/services/auth.service";
+import { AuthUser } from "@/types/auth";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { getActiveNavFromPath } from "./OwnerSidebar";
 import { useOwnerStore } from "./OwnerStoreProvider";
 
 interface OwnerHeaderProps {
   onOpenMobileMenu: () => void;
+  currentUser?: AuthUser | null;
 }
 
-export function OwnerHeader({ onOpenMobileMenu }: OwnerHeaderProps) {
+export function OwnerHeader({ onOpenMobileMenu, currentUser }: OwnerHeaderProps) {
   const router = useRouter();
   const pathname = usePathname();
   const activeNav = getActiveNavFromPath(pathname);
@@ -42,37 +45,37 @@ export function OwnerHeader({ onOpenMobileMenu }: OwnerHeaderProps) {
     setViewingLesson,
   } = useOwnerStore();
 
-  const [sessionName, setSessionName] = useState("");
-  const [sessionEmail, setSessionEmail] = useState("");
+  const [syncedUser, setSyncedUser] = useState<AuthUser | null>(currentUser ?? null);
   const [notifOpen, setNotifOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [signOutConfirmOpen, setSignOutConfirmOpen] = useState(false);
 
   const notifRef = useRef<HTMLDivElement>(null);
-  const profileRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const session = getMockSession();
-    if (session) {
-      setSessionName(session.fullName);
-      setSessionEmail(session.email);
+    if (currentUser !== undefined) {
+      setSyncedUser(currentUser);
+      return;
     }
-  }, []);
+    const sync = () => setSyncedUser(getStoredSession());
+    sync();
+    window.addEventListener(AUTH_SESSION_UPDATED_EVENT, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(AUTH_SESSION_UPDATED_EVENT, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, [currentUser]);
 
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       if (notifRef.current && !notifRef.current.contains(e.target as Node)) {
         setNotifOpen(false);
       }
-      if (profileRef.current && !profileRef.current.contains(e.target as Node)) {
-        setProfileOpen(false);
-      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         setNotifOpen(false);
-        setProfileOpen(false);
         setMobileSearchOpen(false);
       }
     };
@@ -84,26 +87,22 @@ export function OwnerHeader({ onOpenMobileMenu }: OwnerHeaderProps) {
     };
   }, []);
 
-  const ownerName = settings.ownerName || sessionName || "Rajesh Deshmukh";
-  const ownerEmail = settings.email || sessionEmail || "owner@firstgear.in";
+  const resolvedUser = currentUser ?? syncedUser;
+  const activeSchoolName =
+    settings.schoolName ||
+    (resolvedUser?.hasActiveSchoolMembership ? resolvedUser.schoolName : "") ||
+    "DriveSaarthi";
   const openActions = actions.filter((a) => !resolvedActionIds.includes(a.id));
-  const initials = ownerName
-    .split(" ")
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((p) => p[0]?.toUpperCase())
-    .join("");
 
-  const handleSignOut = () => {
+  const handleSignOut = async () => {
     setSignOutConfirmOpen(false);
-    setProfileOpen(false);
-    clearMockSession();
+    await logoutUser();
     router.replace("/auth/login");
   };
 
   return (
     <>
-      <header className="sticky top-0 z-30 shrink-0 border-b border-slate-200 bg-white/95 backdrop-blur-xs print:hidden">
+      <header className="sticky top-0 z-30 shrink-0 border-b border-[#E8EDF4] bg-white/95 backdrop-blur-xs print:hidden">
         <div className="flex h-15 items-center justify-between gap-3 px-4 sm:px-6">
           <div className="flex min-w-0 items-center gap-3">
             <button
@@ -120,7 +119,7 @@ export function OwnerHeader({ onOpenMobileMenu }: OwnerHeaderProps) {
                 href="/owner/dashboard"
                 className="hidden truncate font-medium text-slate-500 transition-colors hover:text-indigo-700 sm:inline"
               >
-                {settings.schoolName}
+                {activeSchoolName}
               </Link>
               <ChevronRight className="hidden h-3.5 w-3.5 shrink-0 text-slate-300 sm:inline" />
               <span className="truncate font-semibold text-[#101D32]">
@@ -157,10 +156,7 @@ export function OwnerHeader({ onOpenMobileMenu }: OwnerHeaderProps) {
             <div ref={notifRef} className="relative">
               <button
                 type="button"
-                onClick={() => {
-                  setNotifOpen((p) => !p);
-                  setProfileOpen(false);
-                }}
+                onClick={() => setNotifOpen((p) => !p)}
                 aria-label={`Notifications (${openActions.length} open)`}
                 className="relative inline-flex h-9 w-9 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition-colors hover:bg-slate-50 hover:text-[#101D32]"
               >
@@ -243,88 +239,13 @@ export function OwnerHeader({ onOpenMobileMenu }: OwnerHeaderProps) {
             {/* Vertical divider */}
             <span className="hidden h-6 w-px bg-slate-200 sm:block" aria-hidden="true" />
 
-            {/* Profile dropdown */}
-            <div ref={profileRef} className="relative">
-              <button
-                type="button"
-                onClick={() => {
-                  setProfileOpen((p) => !p);
-                  setNotifOpen(false);
-                }}
-                aria-expanded={profileOpen}
-                aria-haspopup="menu"
-                className="flex h-9 cursor-pointer items-center gap-2.5 rounded-lg border border-transparent px-1.5 transition-colors hover:border-slate-200 hover:bg-slate-50"
-              >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-[#101D32] text-[11px] font-semibold text-white">
-                  {initials || "OW"}
-                </span>
-                <span className="hidden text-left leading-tight sm:block">
-                  <span className="block max-w-[132px] truncate text-[12px] font-semibold text-[#101D32]">
-                    {ownerName}
-                  </span>
-                  <span className="block text-[11px] text-slate-500">Owner</span>
-                </span>
-                <ChevronDown
-                  className={`hidden h-3.5 w-3.5 text-slate-400 transition-transform sm:block ${
-                    profileOpen ? "rotate-180" : ""
-                  }`}
-                />
-              </button>
-
-              <AnimatePresence>
-                {profileOpen && (
-                  <motion.div
-                    role="menu"
-                    initial={{ opacity: 0, y: 6, scale: 0.98 }}
-                    animate={{ opacity: 1, y: 0, scale: 1 }}
-                    exit={{ opacity: 0, y: 4, scale: 0.98 }}
-                    transition={{ duration: 0.14 }}
-                    className="absolute right-0 top-11 z-40 w-60 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg"
-                  >
-                    <div className="border-b border-slate-100 bg-slate-50/80 px-3.5 py-3">
-                      <p className="truncate text-[13px] font-semibold text-[#101D32]">
-                        {ownerName}
-                      </p>
-                      <p className="truncate text-[12px] text-slate-500">{ownerEmail}</p>
-                    </div>
-                    <div className="p-1.5">
-                      <Link
-                        href="/owner/settings?tab=account"
-                        role="menuitem"
-                        onClick={() => setProfileOpen(false)}
-                        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-[#101D32]"
-                      >
-                        <User className="h-4 w-4 text-slate-400" />
-                        <span>My Profile</span>
-                      </Link>
-                      <Link
-                        href="/owner/settings?tab=school"
-                        role="menuitem"
-                        onClick={() => setProfileOpen(false)}
-                        className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-[#101D32]"
-                      >
-                        <Settings className="h-4 w-4 text-slate-400" />
-                        <span>Account Settings</span>
-                      </Link>
-                    </div>
-                    <div className="border-t border-slate-100 p-1.5">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        onClick={() => {
-                          setProfileOpen(false);
-                          setSignOutConfirmOpen(true);
-                        }}
-                        className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-rose-600 transition-colors hover:bg-rose-50"
-                      >
-                        <LogOut className="h-4 w-4" />
-                        <span>Sign Out</span>
-                      </button>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+            {/* Dynamic role-based profile dropdown */}
+            <UserProfileMenu
+              user={resolvedUser}
+              schoolNameOverride={settings.schoolName || undefined}
+              onCloseExternal={() => setNotifOpen(false)}
+              onRequestSignOut={() => setSignOutConfirmOpen(true)}
+            />
           </div>
         </div>
 

@@ -30,6 +30,7 @@ ALLOWED_CATEGORIES: frozenset[str] = frozenset(
         "vehicle_docs",
         "instructor_docs",
         "school_assets",
+        "signatures",
     }
 )
 

@@ -7,6 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from sqlalchemy import (
+    Boolean,
     CheckConstraint,
     Date,
     DateTime,
@@ -84,6 +85,12 @@ class Invoice(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
     )
     balance_due: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
     due_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    gst_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    cgst_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    sgst_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    igst_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    govt_fee: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    is_interstate: Mapped[bool | None] = mapped_column(Boolean, default=False, nullable=True)
     status: Mapped[str] = mapped_column(
         String(30),
         default=InvoiceStatus.ISSUED.value,
@@ -106,6 +113,7 @@ class Payment(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
     __tablename__ = "payments"
     __table_args__ = (
         UniqueConstraint("school_id", "receipt_number", name="uq_payments_school_receipt_number"),
+        UniqueConstraint("school_id", "idempotency_key", name="uq_payments_school_idempotency_key"),
         CheckConstraint(
             "method IN ('cash', 'upi', 'card', 'bank_transfer', 'cheque', 'online')",
             name="method_valid",
@@ -132,7 +140,19 @@ class Payment(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
         index=True,
     )
     receipt_number: Mapped[str] = mapped_column(String(60), nullable=False)
+    idempotency_key: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    request_fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    base_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    discount_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    taxable_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    gst_rate: Mapped[Decimal | None] = mapped_column(Numeric(5, 2), nullable=True)
+    cgst_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    sgst_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    igst_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    govt_fee: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    is_interstate: Mapped[bool | None] = mapped_column(Boolean, default=False, nullable=True)
+    verification_status: Mapped[str] = mapped_column(String(20), default="verified", nullable=False)
     currency: Mapped[str] = mapped_column(String(10), default="INR", nullable=False)
     method: Mapped[str] = mapped_column(
         String(30),

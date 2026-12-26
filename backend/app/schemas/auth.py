@@ -20,6 +20,50 @@ class RegisterRequest(BaseModel):
     phone: str | None = Field(default=None, max_length=30)
 
 
+class OwnerRegisterRequest(BaseModel):
+    """Public Driving School Owner self-registration payload.
+
+    Security: `role`, `is_super_admin`, and `school_id` are intentionally excluded;
+    the backend always assigns `school_owner` on the newly created school only.
+    """
+
+    owner_name: str = Field(min_length=2, max_length=200)
+    school_name: str = Field(min_length=2, max_length=200)
+    email: EmailStr
+    phone: str = Field(min_length=7, max_length=30)
+    address: str = Field(min_length=5, max_length=500)
+    city: str | None = Field(default=None, max_length=120)
+    password: str = Field(min_length=8, max_length=128)
+
+
+class ForgotPasswordRequest(BaseModel):
+    """Password recovery request payload."""
+
+    email: EmailStr
+    redirect_to: str | None = Field(default=None, max_length=500)
+
+
+class ChangePasswordRequest(BaseModel):
+    """Authenticated password change payload."""
+
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class ResetPasswordRequest(BaseModel):
+    """Complete password recovery using Supabase's short-lived recovery token."""
+
+    recovery_token: str = Field(min_length=10, max_length=4096)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class StudentActivateRequest(BaseModel):
+    """Activate an existing student profile using a single-use invitation token."""
+
+    token: str = Field(min_length=16, max_length=256)
+    password: str = Field(min_length=8, max_length=128)
+
+
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)

@@ -18,6 +18,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -101,6 +102,8 @@ class Enrollment(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
         CheckConstraint("agreed_fee >= 0", name="agreed_fee_non_negative"),
         CheckConstraint("discount_amount >= 0", name="discount_non_negative"),
         CheckConstraint("completed_lessons >= 0", name="completed_lessons_non_negative"),
+        CheckConstraint("lesson_balance_adjusted >= 0", name="lesson_balance_adjusted_non_negative"),
+        CheckConstraint("extra_lessons_charged >= 0", name="extra_lessons_charged_non_negative"),
         Index("ix_enrollments_school_student", "school_id", "student_id"),
         Index("ix_enrollments_school_status", "school_id", "status"),
     )
@@ -137,6 +140,16 @@ class Enrollment(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
         nullable=False,
     )
     completed_lessons: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    lesson_balance_adjusted: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
+    extra_lessons_charged: Mapped[int] = mapped_column(Integer, default=0, server_default=text("0"), nullable=False)
+    signature_document_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    signed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    signed_by_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    signed_by_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     status: Mapped[str] = mapped_column(
         String(30),
         default=EnrollmentStatus.ACTIVE.value,

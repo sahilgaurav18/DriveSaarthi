@@ -20,6 +20,7 @@ from app.core.security import (
 )
 from app.models.base import UserRole
 from app.models.instructor import Instructor
+from app.models.owner import Owner
 from app.models.school import School, SchoolMember
 from app.models.student import Student
 from app.models.user import User
@@ -292,6 +293,43 @@ def get_current_student_record(
             Student.user_id == ctx.user.id,
         )
     ).scalar_one_or_none()
+
+
+
+
+def get_current_owner_profile(
+    claims: Annotated[AuthenticatedClaims, Depends(get_verified_claims)],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> Owner:
+    """Resolve an authorized active Owner profile from `public.owner` via JWT `sub`."""
+    owner = db.execute(
+        select(Owner).where(Owner.user_id == claims.sub)
+    ).scalar_one_or_none()
+    if owner is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Owner profile not found or not authorized for this account.",
+        )
+    if not owner.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Owner account is inactive.",
+        )
+    return owner
+
+
+def get_owner_school_context(
+    owner: Annotated[Owner, Depends(get_current_owner_profile)],
+    ctx: Annotated[SchoolContext, Depends(require_school_owner)],
+) -> tuple[Owner, SchoolContext]:
+    """Verify caller has BOTH an active `public.owner` profile AND active school_owner access."""
+    if ctx.school.owner_id is not None and ctx.school.owner_id != owner.id and ctx.role != UserRole.SUPER_ADMIN:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not own the requested driving school.",
+        )
+    return owner, ctx
 
 
 def build_paginated(items: list, total: int, pagination: PaginationParams) -> dict:

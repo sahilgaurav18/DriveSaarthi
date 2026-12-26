@@ -1,9 +1,9 @@
 "use client";
 
-import React, { Suspense, useState } from "react";
+import React, { Suspense, useEffect, useState } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { ArrowLeft, ArrowRight, CheckCircle2 } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, CheckCircle2 } from "lucide-react";
 import { AuthAlert } from "@/components/auth/AuthAlert";
 import { AuthButton } from "@/components/auth/AuthButton";
 import { AuthShell } from "@/components/auth/AuthShell";
@@ -12,8 +12,8 @@ import { AuthServiceError, resetPassword } from "@/services/auth.service";
 
 function ResetPasswordForm() {
   const params = useSearchParams();
-  const token = params.get("token") ?? "demo-reset-token";
-  const emailHint = params.get("email");
+  const [token, setToken] = useState<string>("");
+  const [checkedUrl, setCheckedUrl] = useState(false);
 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -21,6 +21,21 @@ function ResetPasswordForm() {
   const [formError, setFormError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    let found = params.get("token") ?? "";
+    if (!found && typeof window !== "undefined" && window.location.hash) {
+      const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ""));
+      const hashToken = hashParams.get("access_token");
+      if (hashToken) {
+        found = hashToken;
+        // Clear sensitive recovery token from browser history/address bar immediately.
+        window.history.replaceState(null, "", window.location.pathname);
+      }
+    }
+    setToken(found);
+    setCheckedUrl(true);
+  }, [params]);
 
   const validate = () => {
     const next: { password?: string; confirmPassword?: string } = {};
@@ -39,11 +54,16 @@ function ResetPasswordForm() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    if (!token) {
+      setFormError("Missing or expired recovery link. Please request a new password reset.");
+      return;
+    }
     if (!validate()) return;
 
     setLoading(true);
     try {
       const res = await resetPassword({ token, password });
+      setToken("");
       setSuccessMsg(res.message);
     } catch (err) {
       if (err instanceof AuthServiceError) {
@@ -64,9 +84,7 @@ function ResetPasswordForm() {
           <p className="mt-3 font-heading text-sm font-bold text-[#101D32]">
             Password updated
           </p>
-          <p className="mt-1 text-xs leading-relaxed text-slate-600">
-            {successMsg}
-          </p>
+          <p className="mt-1 text-xs leading-relaxed text-slate-600">{successMsg}</p>
         </div>
         <Link
           href="/auth/login"
@@ -79,13 +97,32 @@ function ResetPasswordForm() {
     );
   }
 
+  if (checkedUrl && !token) {
+    return (
+      <div className="space-y-4">
+        <div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-center">
+          <AlertTriangle className="mx-auto h-9 w-9 text-amber-600" />
+          <p className="mt-2.5 font-heading text-sm font-bold text-[#101D32]">
+            Recovery link required
+          </p>
+          <p className="mt-1 text-xs leading-relaxed text-amber-900">
+            Open the password reset link sent to your email address, or request a
+            new recovery email below.
+          </p>
+        </div>
+        <Link
+          href="/auth/forgot-password"
+          className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#101D32] px-5 font-heading text-sm font-bold text-white hover:bg-[#176B87]"
+        >
+          <span>Request Reset Link</span>
+          <ArrowRight className="h-4 w-4" />
+        </Link>
+      </div>
+    );
+  }
+
   return (
     <form onSubmit={handleSubmit} noValidate className="space-y-4">
-      {emailHint && (
-        <AuthAlert tone="info">
-          Resetting password for <strong>{emailHint}</strong>
-        </AuthAlert>
-      )}
       {formError && <AuthAlert tone="error">{formError}</AuthAlert>}
 
       <PasswordInput
@@ -93,6 +130,7 @@ function ResetPasswordForm() {
         label="New password"
         autoComplete="new-password"
         placeholder="Min 8 chars, letters & numbers"
+        disabled={loading}
         value={password}
         showStrength
         onChange={(e) => {
@@ -107,6 +145,7 @@ function ResetPasswordForm() {
         label="Confirm new password"
         autoComplete="new-password"
         placeholder="Re-enter your new password"
+        disabled={loading}
         value={confirmPassword}
         onChange={(e) => {
           setConfirmPassword(e.target.value);
@@ -159,4 +198,3 @@ export default function ResetPasswordPage() {
     </AuthShell>
   );
 }
-

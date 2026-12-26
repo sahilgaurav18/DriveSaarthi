@@ -149,7 +149,24 @@ export function CoursesModule() {
       </div>
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-        {filtered.map((c) => {
+        {filtered.length === 0 ? (
+          <div className="col-span-full rounded-xl border border-dashed border-slate-300 bg-white p-10 text-center">
+            <BookOpen className="mx-auto h-8 w-8 text-slate-300" />
+            <p className="mt-3 text-sm font-semibold text-slate-700">No courses found</p>
+            <p className="mt-1 text-xs text-slate-500">
+              {courses.length === 0
+                ? "Create your first driving course package to start enrolling students."
+                : "Try changing the category filter or search term."}
+            </p>
+            <button
+              type="button"
+              onClick={openAdd}
+              className="mt-4 inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-indigo-700"
+            >
+              <Plus className="h-3.5 w-3.5" /> Create Course
+            </button>
+          </div>
+        ) : filtered.map((c) => {
           const enrolled = students.filter((s) => s.courseId === c.id).length;
           return (
             <article key={c.id} className="flex flex-col rounded-xl border border-slate-200 bg-white p-5 shadow-[0_1px_3px_rgba(15,23,42,0.04)] transition-colors hover:border-indigo-200">

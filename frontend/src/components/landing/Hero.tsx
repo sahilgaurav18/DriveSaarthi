@@ -46,23 +46,29 @@ export function Hero() {
             workspace.
           </p>
 
-          <div className="mt-9 flex flex-col gap-3.5 sm:flex-row sm:items-center">
+          <div className="mt-9 flex flex-col gap-3.5 sm:flex-row sm:flex-wrap sm:items-center">
+            <Link
+              href="/auth/register"
+              className="group inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-[#F2A541] px-7 font-heading text-sm font-extrabold text-[#101D32] transition-colors hover:bg-[#e59530] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2A541] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101D32]"
+            >
+              <span>Get Started</span>
+              <ArrowRight
+                className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1"
+                strokeWidth={2}
+              />
+            </Link>
             <Link
               href="/auth/login"
-              className="group inline-flex h-12 items-center justify-center gap-2 rounded-lg bg-[#F2A541] px-7 font-heading text-sm font-extrabold text-[#101D32] transition-colors hover:bg-[#e59530] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2A541] focus-visible:ring-offset-2 focus-visible:ring-offset-[#101D32]"
+              className="inline-flex h-12 items-center justify-center gap-2 rounded-lg border border-white/30 bg-white/10 px-7 font-heading text-sm font-bold text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
             >
               <LogIn className="h-4 w-4" strokeWidth={2} />
               <span>Login to Portal</span>
             </Link>
             <a
               href="#features"
-              className="group inline-flex h-12 items-center justify-center gap-2 rounded-lg border border-white/30 bg-white/10 px-7 font-heading text-sm font-bold text-white transition-colors hover:bg-white/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/70"
+              className="inline-flex h-12 items-center justify-center px-3 font-heading text-sm font-semibold text-slate-200 underline-offset-4 transition-colors hover:text-white hover:underline"
             >
-              <span>Explore Features</span>
-              <ArrowRight
-                className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1"
-                strokeWidth={2}
-              />
+              Explore Features
             </a>
           </div>
         </div>

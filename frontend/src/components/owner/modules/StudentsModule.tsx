@@ -8,6 +8,7 @@ import {
   ChevronRight,
   CreditCard,
   Eye,
+  Loader2,
   Mail,
   MapPin,
   Pencil,
@@ -15,8 +16,11 @@ import {
   Plus,
   Search,
   Trash2,
+  UserCheck,
+  UserX,
 } from "lucide-react";
 import { AccountStatusBadge } from "@/components/shared/AccountStatusBadge";
+import { ApiError } from "@/lib/api-client";
 import {
   formatDateShort,
   formatINR,
@@ -25,6 +29,8 @@ import {
   getTodayISO,
   SKILL_LABELS,
 } from "@/services/owner-mock.service";
+import { studentService } from "@/services/student.service";
+import { BackendStudentStatus } from "@/types/api";
 import { StudentRecord, StudentStatus } from "@/types/owner";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { ModalShell } from "../ModalShell";
@@ -36,6 +42,19 @@ const inputCls =
 
 const PAGE_SIZE = 6;
 
+function toBackendStudentStatus(status: StudentStatus): BackendStudentStatus {
+  switch (status) {
+    case "Completed":
+      return "completed";
+    case "Pending Docs":
+      return "on_hold";
+    case "Inactive":
+      return "dropped";
+    default:
+      return "active";
+  }
+}
+
 export function StudentsModule() {
   const {
     students,
@@ -45,6 +64,10 @@ export function StudentsModule() {
     lessons,
     attendance,
     globalSearch,
+    dataSource,
+    apiSyncing,
+    refreshFromBackend,
+    pushToast,
     getStudentBalance,
     addStudent,
     updateStudent,
@@ -64,6 +87,7 @@ export function StudentsModule() {
   const [editing, setEditing] = useState<StudentRecord | null>(null);
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState({
     name: "",
@@ -87,7 +111,9 @@ export function StudentsModule() {
       if (statusFilter !== "All" && s.status !== statusFilter) return false;
       if (feeFilter !== "All" && bal.feeStatus !== feeFilter) return false;
       if (!q) return true;
-      return `${s.id} ${s.name} ${s.phone} ${s.email} ${s.course}`.toLowerCase().includes(q);
+      return `${s.id} ${s.admissionNumber ?? ""} ${s.name} ${s.phone} ${s.email} ${s.course}`
+        .toLowerCase()
+        .includes(q);
     });
 
     return [...list].sort((a, b) => {
@@ -120,8 +146,8 @@ export function StudentsModule() {
       address: "",
       courseId: defaultCourse?.id ?? "",
       enrolledDate: getTodayISO(),
-      totalFee: String(defaultCourse?.fee ?? 7500),
-      lessonsTotal: String(defaultCourse?.totalLessons ?? 20),
+      totalFee: String(defaultCourse?.fee ?? 0),
+      lessonsTotal: String(defaultCourse?.totalLessons ?? 0),
       instructorId: instructors[0]?.id ?? "",
       status: "Active",
       notes: "",
@@ -148,11 +174,84 @@ export function StudentsModule() {
     setFormOpen(true);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
     if (!form.name.trim()) return setError("Student name is required.");
     const digits = form.phone.replace(/\D/g, "");
     if (!/^\d{10}$/.test(digits)) return setError("Enter a valid 10-digit mobile number.");
+    if (form.email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+      return setError("Enter a valid email address.");
+    }
+
+    // Live FastAPI + Supabase PostgreSQL persistence
+    if (dataSource === "api") {
+      setSaving(true);
+      try {
+        const studentPayload = {
+          full_name: form.name.trim(),
+          phone: digits,
+          email: form.email.trim().toLowerCase() || null,
+          address: form.address.trim() || null,
+          admission_date: form.enrolledDate || getTodayISO(),
+          status: toBackendStudentStatus(form.status),
+          notes: form.notes.trim() || null,
+        };
+
+        if (editing) {
+          await studentService.update(editing.id, studentPayload);
+
+          // Update instructor assignment on existing enrollment or create a new enrollment if selected.
+          if (editing.enrollmentId) {
+            await studentService.updateEnrollment(editing.id, editing.enrollmentId, {
+              assigned_instructor_id: form.instructorId || null,
+            });
+          } else if (form.courseId) {
+            const selectedCourse = courses.find((c) => c.id === form.courseId);
+            await studentService.enroll(editing.id, {
+              course_id: form.courseId,
+              assigned_instructor_id: form.instructorId || null,
+              agreed_fee: Number(form.totalFee) || selectedCourse?.fee || 0,
+              start_date: form.enrolledDate || getTodayISO(),
+              auto_create_invoice: true,
+            });
+          }
+
+          await refreshFromBackend();
+          pushToast("success", "Student updated", `${form.name.trim()} saved to database.`);
+        } else {
+          const created = await studentService.create(studentPayload);
+
+          if (form.courseId) {
+            const selectedCourse = courses.find((c) => c.id === form.courseId);
+            await studentService.enroll(created.id, {
+              course_id: form.courseId,
+              assigned_instructor_id: form.instructorId || null,
+              agreed_fee: Number(form.totalFee) || selectedCourse?.fee || 0,
+              start_date: form.enrolledDate || getTodayISO(),
+              auto_create_invoice: true,
+            });
+          }
+
+          await refreshFromBackend();
+          pushToast(
+            "success",
+            "Student registered",
+            `${created.full_name} (${created.admission_number}) saved permanently in database.`
+          );
+        }
+        setFormOpen(false);
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.detail : "Failed to save student record.";
+        setError(msg);
+        pushToast("error", "Save failed", msg);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    // Local preview fallback (only when unauthenticated without JWT)
     const course = courses.find((c) => c.id === form.courseId) ?? courses[0];
     if (!course) return setError("Please create or choose a course.");
 
@@ -177,6 +276,55 @@ export function StudentsModule() {
       addStudent({ ...payload, lessonsDone: 0 });
     }
     setFormOpen(false);
+  };
+
+  const handleToggleActive = async (s: StudentRecord) => {
+    const nextStatus: StudentStatus = s.status === "Inactive" ? "Active" : "Inactive";
+    if (dataSource === "api") {
+      try {
+        await studentService.update(s.id, {
+          status: toBackendStudentStatus(nextStatus),
+        });
+        await refreshFromBackend();
+        pushToast(
+          "success",
+          nextStatus === "Inactive" ? "Student deactivated" : "Student reactivated",
+          `${s.name} is now ${nextStatus}.`
+        );
+      } catch (err) {
+        pushToast(
+          "error",
+          "Status update failed",
+          err instanceof ApiError ? err.detail : "Could not update student status."
+        );
+      }
+      return;
+    }
+    updateStudent(s.id, { status: nextStatus });
+  };
+
+  const handleDelete = async () => {
+    if (!deleteId) return;
+    if (dataSource === "api") {
+      try {
+        await studentService.remove(deleteId);
+        await refreshFromBackend();
+        pushToast("success", "Student deleted", "Record removed from database.");
+      } catch (err) {
+        pushToast(
+          "error",
+          "Delete failed",
+          err instanceof ApiError
+            ? err.detail
+            : "Student may have linked invoices or payments; deactivate instead."
+        );
+      } finally {
+        setDeleteId(null);
+      }
+      return;
+    }
+    deleteStudent(deleteId);
+    setDeleteId(null);
   };
 
   const toggleSort = (col: typeof sortBy) => {
@@ -309,7 +457,14 @@ export function StudentsModule() {
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {pagedRows.length === 0 ? (
+              {apiSyncing && students.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-3.5 py-10 text-center text-slate-500">
+                    <Loader2 className="mx-auto mb-1.5 h-5 w-5 animate-spin text-indigo-600" />
+                    Loading students from database...
+                  </td>
+                </tr>
+              ) : pagedRows.length === 0 ? (
                 <tr>
                   <td colSpan={7} className="px-3.5 py-10 text-center text-slate-500">
                     No students match your filters.
@@ -319,6 +474,7 @@ export function StudentsModule() {
                 pagedRows.map((s) => {
                   const bal = getStudentBalance(s.id);
                   const pct = Math.min(100, Math.round((s.lessonsDone / Math.max(s.lessonsTotal, 1)) * 100));
+                  const displayCode = s.admissionNumber || s.id;
                   return (
                     <tr key={s.id} className="hover:bg-slate-50/80">
                       <td className="px-3.5 py-2.5">
@@ -330,7 +486,7 @@ export function StudentsModule() {
                           {s.name}
                         </button>
                         <p className="font-mono text-[10px] text-slate-400">
-                          {s.id} • {formatDateShort(s.enrolledDate)}
+                          {displayCode} • {formatDateShort(s.enrolledDate)}
                         </p>
                       </td>
                       <td className="px-3.5 py-2.5 font-medium text-slate-700">{s.course}</td>
@@ -363,9 +519,40 @@ export function StudentsModule() {
                       </td>
                       <td className="whitespace-nowrap px-3.5 py-2.5 text-right">
                         <div className="inline-flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleActive(s)}
+                            title={s.status === "Inactive" ? "Reactivate student" : "Deactivate student"}
+                            className={`cursor-pointer rounded-md p-1.5 ${
+                              s.status === "Inactive"
+                                ? "text-teal-600 hover:bg-teal-50"
+                                : "text-amber-600 hover:bg-amber-50"
+                            }`}
+                          >
+                            {s.status === "Inactive" ? <UserCheck className="h-3.5 w-3.5" /> : <UserX className="h-3.5 w-3.5" />}
+                          </button>
                           <button type="button" onClick={() => setViewingId(s.id)} title="View profile" className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-indigo-700">
                             <Eye className="h-3.5 w-3.5" />
                           </button>
+                          {dataSource === "api" && s.accountStatus !== "Active Account" && s.email && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const inv = await studentService.invite(s.id);
+                                  const url = `${window.location.origin}${inv.activation_path}`;
+                                  if (navigator.clipboard) await navigator.clipboard.writeText(url).catch(() => {});
+                                  pushToast("success", "Invite link created & copied", `Valid 72h for ${inv.email}`);
+                                } catch (err) {
+                                  pushToast("error", "Invite failed", err instanceof Error ? err.message : "Could not generate invite link.");
+                                }
+                              }}
+                              title="Copy 72h student activation invite link"
+                              className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-indigo-50 hover:text-indigo-700"
+                            >
+                              <Mail className="h-3.5 w-3.5" />
+                            </button>
+                          )}
                           <button type="button" onClick={() => openEdit(s)} title="Edit student" className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900">
                             <Pencil className="h-3.5 w-3.5" />
                           </button>
@@ -416,7 +603,7 @@ export function StudentsModule() {
       <ModalShell
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        title={editing ? `Edit Student (${editing.id})` : "Add New Student"}
+        title={editing ? `Edit Student (${editing.admissionNumber || editing.id})` : "Add New Student"}
         size="lg"
       >
         <form onSubmit={handleSubmit} noValidate className="space-y-3.5">
@@ -449,7 +636,7 @@ export function StudentsModule() {
           </div>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div>
-              <label className="text-xs font-semibold text-slate-700">Course *</label>
+              <label className="text-xs font-semibold text-slate-700">Course {courses.length > 0 ? "*" : "(optional)"}</label>
               <select
                 className={inputCls}
                 value={form.courseId}
@@ -463,7 +650,14 @@ export function StudentsModule() {
                   });
                 }}
               >
-                {courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                {courses.length === 0 ? (
+                  <option value="">No courses created yet</option>
+                ) : (
+                  <>
+                    <option value="">Select course...</option>
+                    {courses.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </>
+                )}
               </select>
             </div>
             <div>
@@ -498,9 +692,10 @@ export function StudentsModule() {
             <textarea rows={2} className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-2 text-xs outline-none focus:border-indigo-500" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Preferences, pending documents, etc." />
           </div>
           <div className="flex justify-end gap-2 pt-2">
-            <button type="button" onClick={() => setFormOpen(false)} className="h-9 cursor-pointer rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
-            <button type="submit" className="h-9 cursor-pointer rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-indigo-700">
-              {editing ? "Save Changes" : "Create Student"}
+            <button type="button" onClick={() => setFormOpen(false)} disabled={saving} className="h-9 cursor-pointer rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-700 hover:bg-slate-50">Cancel</button>
+            <button type="submit" disabled={saving} className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-60">
+              {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              {saving ? "Saving..." : editing ? "Save Changes" : "Create Student"}
             </button>
           </div>
         </form>
@@ -511,12 +706,11 @@ export function StudentsModule() {
         open={Boolean(viewingStudent)}
         onClose={() => setViewingId(null)}
         title={viewingStudent ? viewingStudent.name : ""}
-        subtitle={viewingStudent ? `${viewingStudent.id} • Enrolled ${formatDateShort(viewingStudent.enrolledDate)}` : ""}
+        subtitle={viewingStudent ? `${viewingStudent.admissionNumber || viewingStudent.id} • Enrolled ${formatDateShort(viewingStudent.enrolledDate)}` : ""}
         size="xl"
       >
         {viewingStudent && viewingBal && (
           <div className="space-y-5">
-            {/* Top summary */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 text-xs space-y-2">
                 <div className="flex items-center justify-between">
@@ -585,7 +779,6 @@ export function StudentsModule() {
               </div>
             </div>
 
-            {/* Payments History */}
             <div>
               <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">Payment History ({viewingPayments.length})</h3>
               <div className="overflow-x-auto rounded-lg border border-slate-200">
@@ -618,7 +811,6 @@ export function StudentsModule() {
               </div>
             </div>
 
-            {/* Lessons & Attendance */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
               <div>
                 <h3 className="mb-2 text-xs font-bold uppercase tracking-wider text-slate-500">Scheduled Lessons ({viewingLessons.length})</h3>
@@ -660,15 +852,11 @@ export function StudentsModule() {
       <ConfirmDialog
         open={Boolean(deleteId)}
         title="Delete student record?"
-        description={deleteTarget ? `Permanently remove ${deleteTarget.name} (${deleteTarget.id}) from your demo roster?` : ""}
+        description={deleteTarget ? `Permanently remove ${deleteTarget.name} (${deleteTarget.admissionNumber || deleteTarget.id})?` : ""}
         confirmLabel="Delete Student"
         onCancel={() => setDeleteId(null)}
-        onConfirm={() => {
-          if (deleteId) deleteStudent(deleteId);
-          setDeleteId(null);
-        }}
+        onConfirm={() => void handleDelete()}
       />
     </div>
   );
 }
-

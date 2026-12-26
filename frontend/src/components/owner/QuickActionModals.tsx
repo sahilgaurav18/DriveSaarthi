@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
-import { AlertCircle } from "lucide-react";
+import Link from "next/link";
+import { AlertCircle, AlertTriangle } from "lucide-react";
 import {
   addDaysISO,
   checkLessonConflict,
@@ -23,7 +24,12 @@ const TITLES: Record<QuickActionKind, string> = {
 };
 
 const inputCls =
-  "mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100";
+  "mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100 disabled:cursor-not-allowed disabled:bg-slate-50 disabled:text-slate-400";
+
+interface PrerequisiteHint {
+  message: string;
+  links: Array<{ label: string; href: string }>;
+}
 
 export function QuickActionModals() {
   const {
@@ -64,7 +70,7 @@ export function QuickActionModals() {
         address: "",
         courseId: c?.id ?? "",
         instructorId: instructors[0]?.id ?? "",
-        totalFee: String(c?.fee ?? 7500),
+        totalFee: c ? String(c.fee) : "",
       });
     } else if (activeQuickAction === "add-instructor") {
       setForm({
@@ -117,7 +123,9 @@ export function QuickActionModals() {
       setForm({
         studentId: st?.id ?? "",
         date: today,
-        schoolFee: String(bal && bal.pendingBalance > 0 ? bal.pendingBalance : 3500),
+        schoolFee: st
+          ? String(bal && bal.pendingBalance > 0 ? bal.pendingBalance : 3500)
+          : "",
         govtFee: "0",
         mode: "UPI",
         reference: "",
@@ -143,6 +151,40 @@ export function QuickActionModals() {
       status: editingLesson.status,
     });
   }, [editingLesson]);
+
+  const missingPrerequisite = useMemo<PrerequisiteHint | null>(() => {
+    if (activeQuickAction === "add-student" && courses.length === 0) {
+      return {
+        message: "No courses found yet. Please create a course before adding a student.",
+        links: [{ label: "Go to Courses", href: "/owner/courses" }],
+      };
+    }
+    if (activeQuickAction === "schedule-lesson") {
+      const missing: Array<{ name: string; label: string; href: string }> = [];
+      if (students.length === 0) {
+        missing.push({ name: "a student", label: "Add Student", href: "/owner/students" });
+      }
+      if (instructors.length === 0) {
+        missing.push({ name: "an instructor", label: "Add Instructor", href: "/owner/instructors" });
+      }
+      if (vehicles.length === 0) {
+        missing.push({ name: "a vehicle", label: "Add Vehicle", href: "/owner/vehicles" });
+      }
+      if (missing.length > 0) {
+        return {
+          message: `Please add ${missing.map((m) => m.name).join(", ")} before scheduling a lesson.`,
+          links: missing.map((m) => ({ label: m.label, href: m.href })),
+        };
+      }
+    }
+    if (activeQuickAction === "record-payment" && students.length === 0) {
+      return {
+        message: "No students found yet. Please add a student before recording a payment.",
+        links: [{ label: "Go to Students", href: "/owner/students" }],
+      };
+    }
+    return null;
+  }, [activeQuickAction, courses.length, students.length, instructors.length, vehicles.length]);
 
   const conflictInfo = useMemo(() => {
     if (activeQuickAction !== "schedule-lesson" && !editingLesson) return null;
@@ -175,6 +217,7 @@ export function QuickActionModals() {
       const digits = (form.phone ?? "").replace(/\D/g, "");
       if (!/^\d{10}$/.test(digits)) return setError("Enter a valid 10-digit mobile number.");
       const c = courses.find((x) => x.id === form.courseId) ?? courses[0];
+      if (!c) return setError("Please create a course before adding a student.");
       addStudent({
         name: form.name.trim(),
         phone: digits,
@@ -227,6 +270,9 @@ export function QuickActionModals() {
         nextServiceDate: addDaysISO(today, 90),
       });
     } else if (activeQuickAction === "schedule-lesson") {
+      if (students.length === 0) return setError("Please add a student before scheduling a lesson.");
+      if (instructors.length === 0) return setError("Please add an instructor before scheduling a lesson.");
+      if (vehicles.length === 0) return setError("Please add a vehicle before scheduling a lesson.");
       const st = students.find((s) => s.id === form.studentId);
       const ins = instructors.find((i) => i.id === form.instructorId);
       const veh = vehicles.find((v) => v.id === form.vehicleId);
@@ -253,11 +299,12 @@ export function QuickActionModals() {
       });
       if (!res.ok) return setError(res.error ?? "Booking conflict detected.");
     } else if (activeQuickAction === "record-payment") {
-      if (!form.studentId) return setError("Please select a student.");
+      const st = students.find((s) => s.id === form.studentId);
+      if (!st) return setError("Please select a student before recording a payment.");
       const fee = Number(form.schoolFee);
       if (!fee || fee <= 0) return setError("Enter a valid school fee amount.");
       recordPayment({
-        studentId: form.studentId,
+        studentId: st.id,
         date: form.date || getTodayISO(),
         schoolFee: fee,
         govtFee: Math.max(0, Number(form.govtFee) || 0),
@@ -297,10 +344,14 @@ export function QuickActionModals() {
     setEditingLesson(null);
   };
 
-  const selectedPayStudentBal =
+  const selectedPayStudent =
     activeQuickAction === "record-payment" && form.studentId
-      ? getStudentBalance(form.studentId)
+      ? students.find((s) => s.id === form.studentId) ?? null
       : null;
+
+  const selectedPayStudentBal = selectedPayStudent
+    ? getStudentBalance(selectedPayStudent.id)
+    : null;
 
   return (
     <>
@@ -310,6 +361,27 @@ export function QuickActionModals() {
         title={activeQuickAction ? TITLES[activeQuickAction] : ""}
       >
         <form onSubmit={handleQuickSubmit} noValidate className="space-y-3.5">
+          {missingPrerequisite && (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+              <div className="space-y-1.5">
+                <p className="font-medium">{missingPrerequisite.message}</p>
+                <div className="flex flex-wrap gap-2">
+                  {missingPrerequisite.links.map((lnk) => (
+                    <Link
+                      key={lnk.href}
+                      href={lnk.href}
+                      onClick={closeQuickAction}
+                      className="font-semibold text-amber-800 underline underline-offset-2 hover:text-amber-950"
+                    >
+                      {lnk.label}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            </div>
+          )}
+
           {(error || (activeQuickAction === "schedule-lesson" && conflictInfo?.hasConflict)) && (
             <p className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -338,33 +410,42 @@ export function QuickActionModals() {
                   <label className="text-xs font-semibold text-slate-700">Course *</label>
                   <select
                     className={inputCls}
+                    disabled={courses.length === 0}
                     value={form.courseId ?? ""}
                     onChange={(e) => {
                       const c = courses.find((x) => x.id === e.target.value);
                       setForm((prev) => ({
                         ...prev,
                         courseId: e.target.value,
-                        totalFee: String(c?.fee ?? prev.totalFee),
+                        totalFee: c ? String(c.fee) : prev.totalFee,
                       }));
                     }}
                   >
-                    {courses.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} ({formatINR(c.fee)})
-                      </option>
-                    ))}
+                    {courses.length === 0 ? (
+                      <option value="">No courses available</option>
+                    ) : (
+                      courses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} ({formatINR(c.fee)})
+                        </option>
+                      ))
+                    )}
                   </select>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-700">Course Fee (₹)</label>
-                  <input type="number" className={inputCls} value={form.totalFee ?? ""} onChange={(e) => setField("totalFee", e.target.value)} />
+                  <input type="number" className={inputCls} value={form.totalFee ?? ""} onChange={(e) => setField("totalFee", e.target.value)} placeholder="0" />
                 </div>
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-700">Preferred Instructor</label>
                 <select className={inputCls} value={form.instructorId ?? ""} onChange={(e) => setField("instructorId", e.target.value)}>
                   <option value="">Assign later</option>
-                  {instructors.map((i) => <option key={i.id} value={i.id}>{i.name}{i.isWoman ? " (Woman)" : ""}</option>)}
+                  {instructors.map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {i.name}{i.isWoman ? " (Woman)" : ""}
+                    </option>
+                  ))}
                 </select>
               </div>
             </>
@@ -467,6 +548,7 @@ export function QuickActionModals() {
                 <label className="text-xs font-semibold text-slate-700">Student *</label>
                 <select
                   className={inputCls}
+                  disabled={students.length === 0}
                   value={form.studentId ?? ""}
                   onChange={(e) => {
                     const st = students.find((s) => s.id === e.target.value);
@@ -480,7 +562,11 @@ export function QuickActionModals() {
                     }));
                   }}
                 >
-                  {students.map((s) => <option key={s.id} value={s.id}>{s.name} — {s.course}</option>)}
+                  {students.length === 0 ? (
+                    <option value="">No students available</option>
+                  ) : (
+                    students.map((s) => <option key={s.id} value={s.id}>{s.name} — {s.course}</option>)
+                  )}
                 </select>
               </div>
               <div className="grid grid-cols-3 gap-3">
@@ -505,30 +591,48 @@ export function QuickActionModals() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-slate-700">Instructor *</label>
-                  <select className={inputCls} value={form.instructorId ?? ""} onChange={(e) => setField("instructorId", e.target.value)}>
-                    {instructors.map((i) => {
-                      const busy = conflictInfo?.busyInstructorIds.includes(i.id);
-                      const off = i.status === "Off Duty" || i.status === "On Leave";
-                      return (
-                        <option key={i.id} value={i.id}>
-                          {i.name} {busy ? "(Busy)" : off ? `(${i.status})` : "(Available)"}
-                        </option>
-                      );
-                    })}
+                  <select
+                    className={inputCls}
+                    disabled={instructors.length === 0}
+                    value={form.instructorId ?? ""}
+                    onChange={(e) => setField("instructorId", e.target.value)}
+                  >
+                    {instructors.length === 0 ? (
+                      <option value="">No instructors available</option>
+                    ) : (
+                      instructors.map((i) => {
+                        const busy = conflictInfo?.busyInstructorIds.includes(i.id);
+                        const off = i.status === "Off Duty" || i.status === "On Leave";
+                        return (
+                          <option key={i.id} value={i.id}>
+                            {i.name} {busy ? "(Busy)" : off ? `(${i.status})` : "(Available)"}
+                          </option>
+                        );
+                      })
+                    )}
                   </select>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-700">Vehicle *</label>
-                  <select className={inputCls} value={form.vehicleId ?? ""} onChange={(e) => setField("vehicleId", e.target.value)}>
-                    {vehicles.map((v) => {
-                      const busy = conflictInfo?.busyVehicleIds.includes(v.id);
-                      const maint = v.status === "Maintenance";
-                      return (
-                        <option key={v.id} value={v.id}>
-                          {v.reg} ({v.type}) {maint ? "— Maint" : busy ? "— Busy" : "— Free"}
-                        </option>
-                      );
-                    })}
+                  <select
+                    className={inputCls}
+                    disabled={vehicles.length === 0}
+                    value={form.vehicleId ?? ""}
+                    onChange={(e) => setField("vehicleId", e.target.value)}
+                  >
+                    {vehicles.length === 0 ? (
+                      <option value="">No vehicles available</option>
+                    ) : (
+                      vehicles.map((v) => {
+                        const busy = conflictInfo?.busyVehicleIds.includes(v.id);
+                        const maint = v.status === "Maintenance";
+                        return (
+                          <option key={v.id} value={v.id}>
+                            {v.reg} ({v.type}) {maint ? "— Maint" : busy ? "— Busy" : "— Free"}
+                          </option>
+                        );
+                      })
+                    )}
                   </select>
                 </div>
               </div>
@@ -545,21 +649,31 @@ export function QuickActionModals() {
                 <label className="text-xs font-semibold text-slate-700">Student *</label>
                 <select
                   className={inputCls}
+                  disabled={students.length === 0}
                   value={form.studentId ?? ""}
                   onChange={(e) => {
-                    const bal = getStudentBalance(e.target.value);
+                    const studentId = e.target.value;
+                    if (!studentId) {
+                      setForm((prev) => ({ ...prev, studentId: "", schoolFee: "" }));
+                      return;
+                    }
+                    const bal = getStudentBalance(studentId);
                     setForm((prev) => ({
                       ...prev,
-                      studentId: e.target.value,
+                      studentId,
                       schoolFee: String(bal.pendingBalance > 0 ? bal.pendingBalance : 0),
                     }));
                   }}
                 >
-                  {students.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.course})
-                    </option>
-                  ))}
+                  {students.length === 0 ? (
+                    <option value="">No students available</option>
+                  ) : (
+                    students.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.course})
+                      </option>
+                    ))
+                  )}
                 </select>
                 {selectedPayStudentBal && (
                   <p className="mt-1 text-[11px] text-slate-500">
@@ -572,7 +686,7 @@ export function QuickActionModals() {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-semibold text-slate-700">School Fee (₹) *</label>
-                  <input type="number" className={inputCls} value={form.schoolFee ?? ""} onChange={(e) => setField("schoolFee", e.target.value)} />
+                  <input type="number" className={inputCls} value={form.schoolFee ?? ""} onChange={(e) => setField("schoolFee", e.target.value)} placeholder="0" />
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-700">Govt / RTO Fee (₹)</label>
@@ -621,7 +735,8 @@ export function QuickActionModals() {
             </button>
             <button
               type="submit"
-              className="h-9 cursor-pointer rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-indigo-700"
+              disabled={Boolean(missingPrerequisite)}
+              className="h-9 cursor-pointer rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-slate-900"
             >
               Save
             </button>
@@ -646,7 +761,11 @@ export function QuickActionModals() {
             <div>
               <label className="text-xs font-semibold text-slate-700">Student</label>
               <select className={inputCls} value={form.studentId ?? ""} onChange={(e) => setField("studentId", e.target.value)}>
-                {students.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                {students.length === 0 ? (
+                  <option value={editingLesson?.studentId ?? ""}>{editingLesson?.student ?? "No students available"}</option>
+                ) : (
+                  students.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)
+                )}
               </select>
             </div>
             <div>
@@ -663,13 +782,21 @@ export function QuickActionModals() {
             <div>
               <label className="text-xs font-semibold text-slate-700">Instructor</label>
               <select className={inputCls} value={form.instructorId ?? ""} onChange={(e) => setField("instructorId", e.target.value)}>
-                {instructors.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}
+                {instructors.length === 0 ? (
+                  <option value={editingLesson?.instructorId ?? ""}>{editingLesson?.instructor ?? "No instructors available"}</option>
+                ) : (
+                  instructors.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)
+                )}
               </select>
             </div>
             <div>
               <label className="text-xs font-semibold text-slate-700">Vehicle</label>
               <select className={inputCls} value={form.vehicleId ?? ""} onChange={(e) => setField("vehicleId", e.target.value)}>
-                {vehicles.map((v) => <option key={v.id} value={v.id}>{v.reg} ({v.type})</option>)}
+                {vehicles.length === 0 ? (
+                  <option value={editingLesson?.vehicleId ?? ""}>{editingLesson?.vehicle ?? "No vehicles available"}</option>
+                ) : (
+                  vehicles.map((v) => <option key={v.id} value={v.id}>{v.reg} ({v.type})</option>)
+                )}
               </select>
             </div>
           </div>

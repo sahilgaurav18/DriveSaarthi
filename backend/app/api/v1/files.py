@@ -5,17 +5,25 @@ from __future__ import annotations
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.api.deps import SchoolContext, get_current_membership, require_school_staff
+from app.core.database import get_db
+from app.models.base import UserRole
+from app.models.student import Enrollment, Student
 from app.schemas.common import MessageResponse
 from app.schemas.file import FileUploadResponse, SignedUrlRequest, SignedUrlResponse
 from app.services.storage import (
     StorageServiceError,
     SupabaseStorageService,
+    assert_path_belongs_to_school,
     get_storage_service,
 )
 
 router = APIRouter(prefix="/files", tags=["Document Storage"])
+
+_SENSITIVE_CATEGORIES = frozenset({"signatures", "id_proofs"})
 
 
 @router.post(
@@ -60,24 +68,66 @@ async def upload_file(
 @router.post(
     "/signed-url",
     response_model=SignedUrlResponse,
-    summary="Generate a short-lived signed download URL for a tenant document",
+    summary="Generate a short-lived signed download URL for an authorized tenant document",
 )
 async def create_signed_download_url(
     payload: SignedUrlRequest,
     ctx: Annotated[SchoolContext, Depends(get_current_membership)],
+    db: Annotated[Session, Depends(get_db)],
     storage: Annotated[SupabaseStorageService, Depends(get_storage_service)],
 ) -> SignedUrlResponse:
+    normalized = payload.path.lstrip("/")
+    if "\\" in normalized:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid storage object path.")
+    try:
+        assert_path_belongs_to_school(ctx.school_id, normalized)
+    except StorageServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+
+    parts = normalized.split("/", 2)
+    category = parts[1] if len(parts) >= 2 else ""
+
+    if ctx.role == UserRole.INSTRUCTOR and category in _SENSITIVE_CATEGORIES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Instructors are not authorized to access student signatures or ID proofs.",
+        )
+
+    if ctx.role == UserRole.STUDENT and category in _SENSITIVE_CATEGORIES:
+        student = db.execute(
+            select(Student).where(Student.school_id == ctx.school_id, Student.user_id == ctx.user.id)
+        ).scalar_one_or_none()
+        if student is None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+        allowed = False
+        if category == "id_proofs" and student.id_proof_document_path == normalized:
+            allowed = True
+        elif category == "signatures":
+            owned = db.execute(
+                select(Enrollment.id).where(
+                    Enrollment.school_id == ctx.school_id,
+                    Enrollment.student_id == student.id,
+                    Enrollment.signature_document_path == normalized,
+                )
+            ).first()
+            allowed = owned is not None
+        if not allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Students may only access their own documents.",
+            )
+
     try:
         signed_url = await storage.create_signed_url(
             school_id=ctx.school_id,
-            object_path=payload.path,
+            object_path=normalized,
             expires_in=payload.expires_in,
         )
     except StorageServiceError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
 
     return SignedUrlResponse(
-        path=payload.path,
+        path=normalized,
         signed_url=signed_url,
         expires_in=payload.expires_in,
     )

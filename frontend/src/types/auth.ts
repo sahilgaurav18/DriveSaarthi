@@ -1,3 +1,5 @@
+import { BackendUserRole } from "@/types/api";
+
 export type UserRole = "owner" | "staff" | "instructor" | "student";
 
 export interface AuthUser {
@@ -5,9 +7,13 @@ export interface AuthUser {
   fullName: string;
   email: string;
   phone: string;
+  avatarUrl?: string | null;
   role: UserRole;
+  backendRole?: BackendUserRole;
+  hasActiveSchoolMembership?: boolean;
   schoolName: string;
   city?: string;
+  isSuperAdmin?: boolean;
 }
 
 export interface LoginPayload {
@@ -21,6 +27,7 @@ export interface OwnerSignupPayload {
   ownerName: string;
   email: string;
   phone: string;
+  address: string;
   city?: string;
   password: string;
 }
@@ -36,7 +43,7 @@ export interface ResetPasswordPayload {
 
 export interface AuthResponse {
   user: AuthUser;
-  accessToken: string;
+  accessToken: string | null;
+  emailConfirmationRequired?: boolean;
   message: string;
 }
-

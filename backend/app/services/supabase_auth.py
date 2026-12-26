@@ -178,6 +178,193 @@ class SupabaseAuthService:
             )
 
 
+    def _ensure_admin_configured(self) -> tuple[str, str]:
+        url = self._settings.SUPABASE_URL
+        service_key = self._settings.SUPABASE_SERVICE_ROLE_KEY
+        if not url or not service_key:
+            raise SupabaseAuthError(
+                "Supabase Admin API is not configured on the server (SUPABASE_SERVICE_ROLE_KEY missing).",
+                status_code=503,
+            )
+        return url, service_key
+
+    async def admin_find_user_by_email(self, *, email: str) -> dict[str, Any] | None:
+        """Locate an existing Supabase Auth user by email (server-side only)."""
+        base_url, service_key = self._ensure_admin_configured()
+        headers = {
+            "apikey": service_key,
+            "Authorization": f"Bearer {service_key}",
+        }
+        target = email.strip().lower()
+        async with self._client() as client:
+            try:
+                resp = await client.get(
+                    f"{base_url}/auth/v1/admin/users",
+                    params={"per_page": 200},
+                    headers=headers,
+                )
+            except httpx.RequestError as exc:
+                logger.error("Supabase admin list users error: %s", exc)
+                raise SupabaseAuthError("Authentication service unavailable.", 503) from exc
+
+        if resp.status_code >= 400:
+            raise SupabaseAuthError(
+                self._extract_error(resp, "Unable to verify existing auth accounts."),
+                status_code=502,
+            )
+        data = resp.json()
+        users = data.get("users", []) if isinstance(data, dict) else []
+        for u in users:
+            if isinstance(u, dict) and str(u.get("email", "")).lower() == target:
+                return u
+        return None
+
+    async def admin_create_user(
+        self,
+        *,
+        email: str,
+        password: str,
+        full_name: str,
+        phone: str | None = None,
+    ) -> dict[str, Any]:
+        """Provision a confirmed Supabase Auth user with a bcrypt-hashed password (server-side only).
+
+        Never passes client-supplied roles into app_metadata; roles are enforced solely
+        via the local PostgreSQL `school_members` table.
+        """
+        base_url, service_key = self._ensure_admin_configured()
+        payload: dict[str, Any] = {
+            "email": email.strip().lower(),
+            "password": password,
+            "email_confirm": True,
+            "user_metadata": {"full_name": full_name},
+        }
+        if phone:
+            payload["user_metadata"]["phone"] = phone
+
+        headers = {
+            "apikey": service_key,
+            "Authorization": f"Bearer {service_key}",
+            "Content-Type": "application/json",
+        }
+        async with self._client() as client:
+            try:
+                resp = await client.post(
+                    f"{base_url}/auth/v1/admin/users",
+                    json=payload,
+                    headers=headers,
+                )
+            except httpx.RequestError as exc:
+                logger.error("Supabase admin create user error: %s", exc)
+                raise SupabaseAuthError("Authentication service unavailable.", 503) from exc
+
+        if resp.status_code >= 400:
+            msg = self._extract_error(resp, "Unable to create login account.")
+            status_code = 409 if resp.status_code in (409, 422) and "already" in msg.lower() else (
+                resp.status_code if resp.status_code < 500 else 502
+            )
+            raise SupabaseAuthError(msg, status_code=status_code)
+        return resp.json()
+
+    async def admin_update_user_password(
+        self,
+        *,
+        auth_user_id: str,
+        password: str,
+    ) -> dict[str, Any]:
+        """Update a user's password via Supabase Admin API (never logs or stores plaintext)."""
+        base_url, service_key = self._ensure_admin_configured()
+        headers = {
+            "apikey": service_key,
+            "Authorization": f"Bearer {service_key}",
+            "Content-Type": "application/json",
+        }
+        async with self._client() as client:
+            try:
+                resp = await client.put(
+                    f"{base_url}/auth/v1/admin/users/{auth_user_id}",
+                    json={"password": password, "email_confirm": True},
+                    headers=headers,
+                )
+            except httpx.RequestError as exc:
+                logger.error("Supabase admin update password error: %s", exc)
+                raise SupabaseAuthError("Authentication service unavailable.", 503) from exc
+
+        if resp.status_code >= 400:
+            raise SupabaseAuthError(
+                self._extract_error(resp, "Unable to update login password."),
+                status_code=resp.status_code if resp.status_code < 500 else 502,
+            )
+        return resp.json()
+
+    async def admin_delete_user(self, *, auth_user_id: str) -> None:
+        """Delete a Supabase Auth user (used to roll back failed provisioning)."""
+        base_url, service_key = self._ensure_admin_configured()
+        headers = {
+            "apikey": service_key,
+            "Authorization": f"Bearer {service_key}",
+        }
+        async with self._client() as client:
+            try:
+                await client.delete(
+                    f"{base_url}/auth/v1/admin/users/{auth_user_id}",
+                    headers=headers,
+                )
+            except httpx.RequestError:
+                logger.warning("Failed to roll back Supabase Auth user %s", auth_user_id)
+
+    async def recover_password(
+        self,
+        *,
+        email: str,
+        redirect_to: str | None = None,
+    ) -> None:
+        """Send a password recovery email via Supabase Auth."""
+        base_url, anon_key = self._ensure_configured()
+        headers = {"apikey": anon_key, "Content-Type": "application/json"}
+        params: dict[str, str] = {}
+        if redirect_to:
+            params["redirect_to"] = redirect_to
+        async with self._client() as client:
+            try:
+                resp = await client.post(
+                    f"{base_url}/auth/v1/recover",
+                    params=params or None,
+                    json={"email": email.strip().lower()},
+                    headers=headers,
+                )
+            except httpx.RequestError as exc:
+                logger.error("Supabase password recovery network error: %s", exc)
+                raise SupabaseAuthError("Authentication service unavailable.", 503) from exc
+
+        if resp.status_code >= 400:
+            raise SupabaseAuthError(
+                self._extract_error(resp, "Unable to initiate password recovery."),
+                status_code=resp.status_code if resp.status_code < 500 else 502,
+            )
+
+    async def get_user_from_access_token(self, *, access_token: str) -> dict[str, Any]:
+        """Validate a recovery/session access token against Supabase Auth /auth/v1/user."""
+        base_url, anon_key = self._ensure_configured()
+        headers = {
+            "apikey": anon_key,
+            "Authorization": f"Bearer {access_token}",
+        }
+        async with self._client() as client:
+            try:
+                resp = await client.get(f"{base_url}/auth/v1/user", headers=headers)
+            except httpx.RequestError as exc:
+                logger.error("Supabase get user network error: %s", exc)
+                raise SupabaseAuthError("Authentication service unavailable.", 503) from exc
+
+        if resp.status_code >= 400:
+            raise SupabaseAuthError(
+                "Recovery link is invalid or has expired. Please request a new reset link.",
+                status_code=401,
+            )
+        return resp.json()
+
+
 def get_supabase_auth_service() -> SupabaseAuthService:
     """FastAPI dependency factory for SupabaseAuthService."""
     return SupabaseAuthService()

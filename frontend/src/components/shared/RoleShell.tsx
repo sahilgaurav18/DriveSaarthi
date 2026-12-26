@@ -9,11 +9,16 @@ import { ChevronRight, Loader2, LogOut, Menu, X } from "lucide-react";
 import { OwnerStoreProvider, useOwnerStore } from "@/components/owner/OwnerStoreProvider";
 import { QuickActionModals } from "@/components/owner/QuickActionModals";
 import { ToastStack } from "@/components/owner/ToastStack";
+import { UserProfileMenu } from "@/components/shared/UserProfileMenu";
 import {
-  clearMockSession,
+  AUTH_SESSION_UPDATED_EVENT,
+  logoutUser,
+  fetchCurrentUser,
   getDashboardPathForRole,
   getMockSession,
+  getStoredSession,
 } from "@/services/auth.service";
+import { getAccessToken } from "@/lib/api-client";
 import { AuthUser } from "@/types/auth";
 
 export interface RoleNavItem {
@@ -46,8 +51,8 @@ function RoleShellInner({
     navItems.find((i) => pathname === i.href || pathname.startsWith(`${i.href}/`)) ??
     navItems[0];
 
-  const handleSignOut = () => {
-    clearMockSession();
+  const handleSignOut = async () => {
+    await logoutUser();
     router.replace("/auth/login");
   };
 
@@ -166,24 +171,16 @@ function RoleShellInner({
               <Menu className="h-4 w-4" />
             </button>
             <nav className="flex min-w-0 items-center gap-1 text-xs text-slate-500">
-              <span className="hidden truncate sm:inline">{settings.schoolName}</span>
+              <span className="hidden truncate sm:inline">{(user.hasActiveSchoolMembership ? user.schoolName : "") || settings.schoolName || "DriveSaarthi"}</span>
               <ChevronRight className="hidden h-3 w-3 shrink-0 sm:inline" />
               <span className="truncate font-semibold text-slate-900">{activeItem?.label}</span>
             </nav>
           </div>
-          <div className="flex items-center gap-3 text-xs">
-            <div className="hidden text-right sm:block">
-              <p className="font-semibold text-slate-900">{user.fullName}</p>
-              <p className="text-[10px] text-slate-500">{user.email}</p>
-            </div>
-            <button
-              type="button"
-              onClick={handleSignOut}
-              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 font-semibold text-slate-700 hover:bg-rose-50 hover:text-rose-600 lg:hidden"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-            </button>
-          </div>
+          <UserProfileMenu
+            user={user}
+            schoolNameOverride={settings.schoolName || undefined}
+            onRequestSignOut={handleSignOut}
+          />
         </header>
 
         <main className="mx-auto w-full max-w-[1400px] flex-1 px-4 py-5 sm:px-6">
@@ -199,16 +196,55 @@ export function RoleShell(props: RoleShellProps) {
   const [user, setUser] = useState<AuthUser | null>(null);
 
   useEffect(() => {
-    const session = getMockSession();
-    if (!session) {
-      router.replace("/auth/login");
-      return;
+    let active = true;
+    async function verify() {
+      const token = getAccessToken();
+      let session: AuthUser | null = token ? null : getMockSession();
+      if (token) {
+        try {
+          session = await fetchCurrentUser();
+        } catch {
+          // Backend unreachable; fall back to cached session only if token exists.
+          session = getMockSession();
+        }
+      }
+      if (!active) return;
+      if (!session) {
+        router.replace('/auth/login');
+        return;
+      }
+      if (session.role !== props.allowedRole) {
+        router.replace(getDashboardPathForRole(session.role));
+        return;
+      }
+      setUser(session);
     }
-    if (session.role !== props.allowedRole) {
-      router.replace(getDashboardPathForRole(session.role));
-      return;
-    }
-    setUser(session);
+    verify();
+    return () => {
+      active = false;
+    };
+  }, [router, props.allowedRole]);
+
+  useEffect(() => {
+    const syncAuth = () => {
+      const latest = getStoredSession();
+      if (!latest) {
+        setUser(null);
+        router.replace("/auth/login");
+        return;
+      }
+      if (latest.role !== props.allowedRole) {
+        router.replace(getDashboardPathForRole(latest.role));
+        return;
+      }
+      setUser(latest);
+    };
+    window.addEventListener(AUTH_SESSION_UPDATED_EVENT, syncAuth);
+    window.addEventListener("storage", syncAuth);
+    return () => {
+      window.removeEventListener(AUTH_SESSION_UPDATED_EVENT, syncAuth);
+      window.removeEventListener("storage", syncAuth);
+    };
   }, [router, props.allowedRole]);
 
   if (!user) {

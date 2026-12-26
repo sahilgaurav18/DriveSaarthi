@@ -6,6 +6,7 @@ import {
   Pencil,
   Plus,
   Printer,
+  RotateCcw,
   Search,
   Trash2,
 } from "lucide-react";
@@ -14,6 +15,7 @@ import {
   formatINR,
   getTodayISO,
 } from "@/services/owner-mock.service";
+import { paymentService } from "@/services/payment.service";
 import { PaymentMode, PaymentRecord, PaymentStatus } from "@/types/owner";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { ModalShell } from "../ModalShell";
@@ -25,6 +27,7 @@ const inputCls =
 
 export function PaymentsModule() {
   const {
+    dataSource,
     payments,
     students,
     settings,
@@ -33,6 +36,8 @@ export function PaymentsModule() {
     recordPayment,
     updatePayment,
     deletePayment,
+    pushToast,
+    refreshFromBackend,
   } = useOwnerStore();
 
   const [tab, setTab] = useState<"transactions" | "balances">("transactions");
@@ -45,6 +50,12 @@ export function PaymentsModule() {
   const [receiptPayment, setReceiptPayment] = useState<PaymentRecord | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [adjustTarget, setAdjustTarget] = useState<PaymentRecord | null>(null);
+  const [adjType, setAdjType] = useState<"refund" | "reversal" | "correction">("refund");
+  const [adjAmount, setAdjAmount] = useState("");
+  const [adjReason, setAdjReason] = useState("");
+  const [adjSaving, setAdjSaving] = useState(false);
+  const [adjHistory, setAdjHistory] = useState<Array<{ id: string; adjustment_type: string; amount: string; reason: string; created_at: string }>>([]);
 
   const [form, setForm] = useState({
     studentId: students[0]?.id ?? "",
@@ -107,6 +118,9 @@ export function PaymentsModule() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editing && !students.some((s) => s.id === form.studentId)) {
+      return setError("Please add or select a student before recording a payment.");
+    }
     const fee = Number(form.schoolFee);
     if (!fee || fee <= 0) return setError("Enter a valid school fee amount.");
     if (editing) {
@@ -257,8 +271,28 @@ export function PaymentsModule() {
                     <td className="whitespace-nowrap px-3.5 py-2.5 text-right">
                       <div className="inline-flex items-center gap-1">
                         <button type="button" onClick={() => setReceiptPayment(p)} title="Print receipt" className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-indigo-50 hover:text-indigo-700"><Printer className="h-3.5 w-3.5" /></button>
-                        <button type="button" onClick={() => openEdit(p)} title="Edit" className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"><Pencil className="h-3.5 w-3.5" /></button>
-                        <button type="button" onClick={() => setDeleteId(p.id)} title="Delete" className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                        {dataSource === "api" ? (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAdjustTarget(p);
+                              setAdjAmount(String(p.schoolFee));
+                              setAdjReason("");
+                              setAdjType("refund");
+                              setAdjHistory([]);
+                              void paymentService.listAdjustments(p.id).then(setAdjHistory).catch(() => {});
+                            }}
+                            title="Refund / Adjustment Audit"
+                            className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-amber-50 hover:text-amber-700"
+                          >
+                            <RotateCcw className="h-3.5 w-3.5" />
+                          </button>
+                        ) : (
+                          <>
+                            <button type="button" onClick={() => openEdit(p)} title="Edit" className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"><Pencil className="h-3.5 w-3.5" /></button>
+                            <button type="button" onClick={() => setDeleteId(p.id)} title="Delete" className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                          </>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -407,6 +441,81 @@ export function PaymentsModule() {
                 <Printer className="h-3.5 w-3.5" /> Print Receipt
               </button>
             </div>
+          </div>
+        )}
+      </ModalShell>
+
+      <ModalShell
+        open={Boolean(adjustTarget)}
+        onClose={() => setAdjustTarget(null)}
+        title={adjustTarget ? `Adjust Receipt ${adjustTarget.receipt}` : ""}
+        subtitle="Completed payments are immutable ? record a refund, reversal, or correction instead."
+      >
+        {adjustTarget && (
+          <div className="space-y-4">
+            <form
+              className="space-y-3"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const amt = Number(adjAmount);
+                if (!amt || amt <= 0) return pushToast("error", "Invalid amount", "Enter a positive adjustment amount.");
+                if (adjReason.trim().length < 3) return pushToast("error", "Reason required", "Enter a short audit reason.");
+                setAdjSaving(true);
+                try {
+                  await paymentService.createAdjustment(adjustTarget.id, {
+                    adjustment_type: adjType,
+                    amount: amt,
+                    reason: adjReason.trim(),
+                  });
+                  pushToast("success", "Adjustment recorded", "Invoice balance & audit history updated.");
+                  setAdjustTarget(null);
+                  await refreshFromBackend();
+                } catch (err) {
+                  pushToast("error", "Adjustment failed", err instanceof Error ? err.message : "Backend error.");
+                } finally {
+                  setAdjSaving(false);
+                }
+              }}
+            >
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-xs font-semibold text-slate-700">Type</label>
+                  <select className={inputCls} value={adjType} onChange={(e) => setAdjType(e.target.value as typeof adjType)}>
+                    <option value="refund">Refund</option>
+                    <option value="reversal">Reversal</option>
+                    <option value="correction">Correction Note</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700">Amount (?)</label>
+                  <input type="number" step="0.01" className={inputCls} value={adjAmount} onChange={(e) => setAdjAmount(e.target.value)} />
+                </div>
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-slate-700">Audit Reason *</label>
+                <input className={inputCls} value={adjReason} onChange={(e) => setAdjReason(e.target.value)} placeholder="e.g., Duplicate payment refunded via UPI" />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setAdjustTarget(null)} className="h-9 cursor-pointer rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-700">Cancel</button>
+                <button type="submit" disabled={adjSaving} className="h-9 cursor-pointer rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{adjSaving ? "Saving..." : "Record Adjustment"}</button>
+              </div>
+            </form>
+            {adjHistory.length > 0 && (
+              <div className="border-t border-slate-200 pt-3">
+                <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500">Audit History</p>
+                <ul className="mt-2 space-y-1.5 text-xs">
+                  {adjHistory.map((h) => (
+                    <li key={h.id} className="flex items-start justify-between rounded-lg bg-slate-50 px-3 py-2">
+                      <div>
+                        <span className="font-semibold capitalize text-slate-800">{h.adjustment_type}</span>
+                        <p className="text-[11px] text-slate-500">{h.reason}</p>
+                      </div>
+                      <span className="font-semibold text-rose-600 tabular-nums">{formatINR(Number(h.amount))}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         )}
       </ModalShell>

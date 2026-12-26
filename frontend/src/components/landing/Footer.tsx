@@ -40,6 +40,7 @@ export function Footer() {
               Access Portals
             </h3>
             <ul className="mt-3 space-y-2 text-sm">
+              <li><Link href="/auth/register" className="hover:text-[#F2A541]">Create School Account</Link></li>
               <li><Link href="/auth/login" className="hover:text-[#F2A541]">Owner Dashboard</Link></li>
               <li><Link href="/auth/login" className="hover:text-[#F2A541]">Staff Desk</Link></li>
               <li><Link href="/auth/login" className="hover:text-[#F2A541]">Instructor Portal</Link></li>

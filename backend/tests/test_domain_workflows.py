@@ -146,7 +146,9 @@ def test_full_driving_school_lifecycle(
     invoices = client.get("/api/v1/payments/invoices", headers=owner_h).json()["items"]
     assert len(invoices) == 1
     invoice_id = invoices[0]["id"]
-    assert Decimal(invoices[0]["total_amount"]) == Decimal("7500.00")
+    # 8000.00 - 500.00 discount = 7500.00 taxable + 18% GST (1350.00) = 8850.00
+    assert Decimal(invoices[0]["tax_amount"]) == Decimal("1350.00")
+    assert Decimal(invoices[0]["total_amount"]) == Decimal("8850.00")
     assert invoices[0]["status"] == "issued"
 
     # 7. Schedule lesson & verify conflict detection
@@ -270,7 +272,7 @@ def test_full_driving_school_lifecycle(
     assert p1.status_code == 201
     inv_after_p1 = client.get("/api/v1/payments/invoices", headers=owner_h).json()["items"][0]
     assert inv_after_p1["status"] == "partially_paid"
-    assert Decimal(inv_after_p1["balance_due"]) == Decimal("4500.00")
+    assert Decimal(inv_after_p1["balance_due"]) == Decimal("5850.00")
 
     p2 = client.post(
         "/api/v1/payments",
@@ -278,7 +280,7 @@ def test_full_driving_school_lifecycle(
         json={
             "student_id": student_id,
             "invoice_id": invoice_id,
-            "amount": "4500.00",
+            "amount": "5850.00",
             "method": "card",
         },
     )
@@ -315,14 +317,14 @@ def test_full_driving_school_lifecycle(
     assert dash.status_code == 200
     d = dash.json()
     assert d["total_students"] == 1
-    assert Decimal(d["total_revenue_collected"]) == Decimal("7500.00")
+    assert Decimal(d["total_revenue_collected"]) == Decimal("8850.00")
     assert Decimal(d["pending_fees_balance"]) == Decimal("0.00")
     assert d["expiring_documents_30_days"] == 2  # instructor licence + vehicle insurance
 
     rev = client.get("/api/v1/reports/revenue", headers=owner_h)
     assert rev.status_code == 200
     assert Decimal(rev.json()["by_method"]["upi"]) == Decimal("3000.00")
-    assert Decimal(rev.json()["by_method"]["card"]) == Decimal("4500.00")
+    assert Decimal(rev.json()["by_method"]["card"]) == Decimal("5850.00")
 
     util = client.get("/api/v1/reports/instructors", headers=owner_h)
     assert util.status_code == 200

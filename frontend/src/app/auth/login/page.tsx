@@ -9,9 +9,9 @@ import { AuthButton } from "@/components/auth/AuthButton";
 import { AuthInput } from "@/components/auth/AuthInput";
 import { AuthShell } from "@/components/auth/AuthShell";
 import { PasswordInput } from "@/components/auth/PasswordInput";
+import { BackendStatusPill } from "@/components/shared/BackendStatusPill";
 import {
   AuthServiceError,
-  DEMO_ACCOUNTS,
   getDashboardPathForRole,
   loginUser,
 } from "@/services/auth.service";
@@ -73,31 +73,35 @@ export default function LoginPage() {
     }
   };
 
-  const fillDemo = (demoEmail: string, demoPassword: string) => {
-    if (loading) return;
-    setEmail(demoEmail);
-    setPassword(demoPassword);
-    setErrors({});
-    setFormError(null);
-  };
-
   return (
     <AuthShell
       title="Welcome back"
       subtitle="Sign in to your DriveSaarthi account to access your dashboard."
       footer={
-        <p className="text-center text-sm text-slate-600">
-          Already enrolled in the driving school?{" "}
-          <Link
-            href="/auth/student-signup"
-            className="font-semibold text-[#176B87] hover:underline"
-          >
-            Student Signup
-          </Link>
-        </p>
+        <div className="space-y-2 text-center text-sm text-slate-600">
+          <p>
+            New driving school owner?{" "}
+            <Link
+              href="/auth/register"
+              className="font-semibold text-[#176B87] hover:underline"
+            >
+              Create Account
+            </Link>
+          </p>
+          <p className="text-xs text-slate-500">
+            Already enrolled in a driving school?{" "}
+            <Link
+              href="/auth/student-signup"
+              className="font-semibold text-[#176B87] hover:underline"
+            >
+              Student Signup
+            </Link>
+          </p>
+        </div>
       }
     >
       <div className="space-y-5">
+        <BackendStatusPill />
         {formError && <AuthAlert tone="error">{formError}</AuthAlert>}
         {successMsg && <AuthAlert tone="success">{successMsg}</AuthAlert>}
 
@@ -160,26 +164,6 @@ export default function LoginPage() {
             <ArrowRight className="h-4 w-4" />
           </AuthButton>
         </form>
-
-        {/* Mock preview account shortcuts */}
-        <div className="rounded-lg border border-slate-200 bg-[#F5F7FA] p-4">
-          <p className="font-heading text-[11px] font-bold uppercase tracking-wider text-slate-500">
-            Demo Login Accounts (Password: Password123)
-          </p>
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            {DEMO_ACCOUNTS.map((acc) => (
-              <button
-                key={acc.id}
-                type="button"
-                disabled={loading}
-                onClick={() => fillDemo(acc.email, acc.password)}
-                className="cursor-pointer rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold capitalize text-[#101D32] transition-colors hover:border-[#176B87] hover:bg-[#176B87]/5 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {acc.role}
-              </button>
-            ))}
-          </div>
-        </div>
       </div>
     </AuthShell>
   );

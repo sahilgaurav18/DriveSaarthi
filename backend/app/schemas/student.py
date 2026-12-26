@@ -84,6 +84,19 @@ class StudentRead(TimestampedRead):
     admission_date: date
     status: StudentStatus
     notes: str | None = None
+    # Derived active enrollment summary (read from existing enrollments & courses tables)
+    enrollment_id: UUID | None = None
+    course_id: UUID | None = None
+    course_name: str | None = None
+    assigned_instructor_id: UUID | None = None
+    agreed_fee: Decimal = Decimal("0.00")
+    completed_lessons: int = 0
+    lesson_balance_adjusted: int = 0
+    extra_lessons_charged: int = 0
+    total_lessons: int = 0
+    remaining_lessons: int = 0
+    signature_document_path: str | None = None
+    signed_at: datetime | None = None
 
 
 class EnrollmentCreate(BaseModel):
@@ -104,6 +117,13 @@ class EnrollmentUpdate(BaseModel):
     completed_lessons: int | None = Field(default=None, ge=0)
 
 
+class EnrollmentSignatureRequest(BaseModel):
+    """Attach a private Supabase Storage signature PNG uploaded under `{school_id}/signatures/`."""
+
+    signature_document_path: str = Field(min_length=5, max_length=500)
+    signed_by_name: str = Field(min_length=2, max_length=200)
+
+
 class EnrollmentRead(TimestampedRead):
     school_id: UUID
     student_id: UUID
@@ -115,4 +135,20 @@ class EnrollmentRead(TimestampedRead):
     agreed_fee: Decimal
     discount_amount: Decimal
     completed_lessons: int
+    lesson_balance_adjusted: int = 0
+    extra_lessons_charged: int = 0
+    total_lessons: int = 0
+    remaining_lessons: int = 0
+    signature_document_path: str | None = None
+    signed_at: datetime | None = None
+    signed_by_name: str | None = None
+    signed_by_user_id: UUID | None = None
     status: EnrollmentStatus
+
+
+class EnrollmentSignatureUploadResponse(BaseModel):
+    """Response returned after uploading a private e-signature directly to Supabase Storage."""
+
+    enrollment: EnrollmentRead
+    signed_url: str | None = None
+    expires_in: int = 300

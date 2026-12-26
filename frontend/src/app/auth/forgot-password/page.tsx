@@ -7,32 +7,39 @@ import { AuthAlert } from "@/components/auth/AuthAlert";
 import { AuthButton } from "@/components/auth/AuthButton";
 import { AuthInput } from "@/components/auth/AuthInput";
 import { AuthShell } from "@/components/auth/AuthShell";
-import { requestPasswordReset } from "@/services/auth.service";
+import { AuthServiceError, requestPasswordReset } from "@/services/auth.service";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | undefined>();
+  const [formError, setFormError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<{ message: string; resetPath: string } | null>(null);
+  const [result, setResult] = useState<{ message: string } | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = email.trim();
-    const isPhone = /^\d{10}$/.test(trimmed.replace(/\D/g, "")) && !trimmed.includes("@");
     const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
     if (!trimmed) {
-      setError("Enter your registered email address or mobile number.");
+      setError("Enter your registered email address.");
       return;
     }
-    if (!isEmail && !isPhone) {
-      setError("Enter a valid email address or 10-digit mobile number.");
+    if (!isEmail) {
+      setError("Enter a valid email address.");
       return;
     }
     setError(undefined);
+    setFormError(null);
     setLoading(true);
     try {
       const res = await requestPasswordReset({ email: trimmed });
       setResult(res);
+    } catch (err) {
+      if (err instanceof AuthServiceError) {
+        setFormError(err.message);
+      } else {
+        setFormError("Unable to send reset link right now. Please try again.");
+      }
     } finally {
       setLoading(false);
     }
@@ -59,14 +66,14 @@ export default function ForgotPasswordPage() {
         <div className="space-y-4">
           <AuthAlert tone="success">{result.message}</AuthAlert>
           <p className="rounded-lg border border-slate-200 bg-[#F5F7FA] px-4 py-3 text-xs leading-relaxed text-slate-600">
-            Mock mode preview: no email was sent. Click below to open the reset
-            password page with a demo token.
+            Check your inbox (and spam folder) for the recovery link sent to{" "}
+            <strong>{email.trim().toLowerCase()}</strong>.
           </p>
           <Link
-            href={result.resetPath}
+            href="/auth/login"
             className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-[#101D32] px-5 font-heading text-sm font-bold text-white transition-colors hover:bg-[#176B87]"
           >
-            <span>Open Reset Password Page</span>
+            <span>Return to Login</span>
             <ArrowRight className="h-4 w-4" />
           </Link>
           <AuthButton
@@ -79,13 +86,16 @@ export default function ForgotPasswordPage() {
         </div>
       ) : (
         <form onSubmit={handleSubmit} noValidate className="space-y-5">
+          {formError && <AuthAlert tone="error">{formError}</AuthAlert>}
+
           <AuthInput
             id="forgot-email"
-            label="Email address or registered mobile"
-            type="text"
+            label="Email address"
+            type="email"
             icon={Mail}
-            autoComplete="username"
-            placeholder="you@firstgear.in or 10-digit mobile"
+            autoComplete="email"
+            placeholder="owner@yourdrivingschool.in"
+            disabled={loading}
             value={email}
             onChange={(e) => {
               setEmail(e.target.value);
@@ -107,4 +117,3 @@ export default function ForgotPasswordPage() {
     </AuthShell>
   );
 }
-

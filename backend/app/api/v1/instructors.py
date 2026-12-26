@@ -1,4 +1,4 @@
-"""Instructor management endpoints."""
+"""Instructor management and login-account provisioning endpoints."""
 
 from __future__ import annotations
 
@@ -16,14 +16,119 @@ from app.api.deps import (
     build_paginated,
     get_current_membership,
     get_pagination,
+    require_school_owner,
     require_school_staff,
 )
 from app.core.database import get_db, handle_integrity_error
+from app.models.base import UserRole
 from app.models.instructor import Instructor
+from app.models.school import SchoolMember
+from app.models.user import User
 from app.schemas.common import MessageResponse, PaginatedResponse
-from app.schemas.instructor import InstructorCreate, InstructorRead, InstructorUpdate
+from app.schemas.instructor import (
+    InstructorAccountUpdateRequest,
+    InstructorCreate,
+    InstructorRead,
+    InstructorUpdate,
+)
+from app.services.supabase_auth import (
+    SupabaseAuthError,
+    SupabaseAuthService,
+    get_supabase_auth_service,
+)
 
 router = APIRouter(prefix="/instructors", tags=["Instructors"])
+
+
+def _to_instructor_read(db: Session, instructor: Instructor) -> InstructorRead:
+    has_login = instructor.user_id is not None
+    login_active = False
+    if instructor.user_id is not None:
+        member = db.execute(
+            select(SchoolMember).where(
+                SchoolMember.school_id == instructor.school_id,
+                SchoolMember.user_id == instructor.user_id,
+            )
+        ).scalar_one_or_none()
+        login_active = bool(member and member.is_active)
+
+    base = InstructorRead.model_validate(instructor)
+    return base.model_copy(
+        update={"has_login_account": has_login, "login_active": login_active}
+    )
+
+
+def _auto_code(prefix: str) -> str:
+    return f"{prefix}-{uuid.uuid4().hex[:6].upper()}"
+
+
+async def _provision_instructor_login(
+    *,
+    db: Session,
+    auth_service: SupabaseAuthService,
+    ctx: SchoolContext,
+    instructor: Instructor,
+    login_email: str,
+    temp_password: str,
+) -> uuid.UUID | None:
+    """Create or link a Supabase Auth user + `SchoolMember(role='instructor')`.
+
+    Returns newly created Supabase Auth UID (so caller can roll back if DB fails).
+    """
+    norm_email = login_email.strip().lower()
+    created_auth_uid: uuid.UUID | None = None
+
+    user = db.execute(select(User).where(User.email == norm_email)).scalar_one_or_none()
+    if user is None:
+        auth_resp = await auth_service.admin_create_user(
+            email=norm_email,
+            password=temp_password,
+            full_name=instructor.full_name,
+            phone=instructor.phone,
+        )
+        raw_id = auth_resp.get("id") or (auth_resp.get("user") or {}).get("id")
+        if not raw_id:
+            raise SupabaseAuthError("Supabase Auth did not return a user ID.", 502)
+        created_auth_uid = uuid.UUID(str(raw_id))
+        user = User(
+            auth_user_id=created_auth_uid,
+            email=norm_email,
+            full_name=instructor.full_name,
+            phone=instructor.phone,
+            is_active=True,
+            is_super_admin=False,
+        )
+        db.add(user)
+        db.flush()
+    else:
+        await auth_service.admin_update_user_password(
+            auth_user_id=str(user.auth_user_id),
+            password=temp_password,
+        )
+
+    member = db.execute(
+        select(SchoolMember).where(
+            SchoolMember.school_id == ctx.school_id,
+            SchoolMember.user_id == user.id,
+        )
+    ).scalar_one_or_none()
+    if member is None:
+        member = SchoolMember(
+            school_id=ctx.school_id,
+            user_id=user.id,
+            role=UserRole.INSTRUCTOR.value,
+            is_active=instructor.is_active,
+            invited_by_id=ctx.user.id,
+        )
+        db.add(member)
+    else:
+        member.role = UserRole.INSTRUCTOR.value
+        member.is_active = instructor.is_active
+
+    instructor.user_id = user.id
+    if not instructor.email:
+        instructor.email = norm_email
+    return created_auth_uid
 
 
 @router.get(
@@ -36,11 +141,14 @@ def list_instructors(
     db: Annotated[Session, Depends(get_db)],
     pagination: Annotated[PaginationParams, Depends(get_pagination)],
     is_active: bool | None = Query(default=None),
+    gender: str | None = Query(default=None, pattern=r"^(female|male|non_binary|unspecified)$"),
     search: str | None = Query(default=None, max_length=100),
 ) -> dict:
     filters = [Instructor.school_id == ctx.school_id]
     if is_active is not None:
         filters.append(Instructor.is_active.is_(is_active))
+    if gender is not None:
+        filters.append(Instructor.gender == gender)
     if search:
         pattern = f"%{search.strip()}%"
         filters.append(Instructor.full_name.ilike(pattern))
@@ -53,28 +161,52 @@ def list_instructors(
         .offset(pagination.offset)
         .limit(pagination.page_size)
     ).scalars().all()
-    return build_paginated([InstructorRead.model_validate(i) for i in rows], total, pagination)
+    return build_paginated([_to_instructor_read(db, i) for i in rows], total, pagination)
 
 
 @router.post(
     "",
     response_model=InstructorRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Register a new driving instructor",
+    summary="Register a new driving instructor (with optional login account provisioning)",
 )
-def create_instructor(
+async def create_instructor(
     payload: InstructorCreate,
     ctx: Annotated[SchoolContext, Depends(require_school_staff)],
     db: Annotated[Session, Depends(get_db)],
+    auth_service: Annotated[SupabaseAuthService, Depends(get_supabase_auth_service)],
 ) -> InstructorRead:
+    if payload.create_login and not ctx.is_owner_or_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the School Owner can create instructor login credentials.",
+        )
+
+    login_email = str(payload.login_email or payload.email or "").strip().lower()
+    if payload.create_login:
+        if not login_email:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="A login email is required when creating login access.",
+            )
+        if not payload.temp_password or len(payload.temp_password) < 8:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Temporary password must be at least 8 characters.",
+            )
+
+    emp_code = (payload.employee_code or _auto_code("INST")).upper()
+    lic_no = (payload.licence_number or _auto_code("DL")).upper()
+
     instructor = Instructor(
         school_id=ctx.school_id,
         user_id=payload.user_id,
-        employee_code=payload.employee_code.upper(),
-        full_name=payload.full_name,
-        email=str(payload.email).lower() if payload.email else None,
-        phone=payload.phone,
-        licence_number=payload.licence_number.upper(),
+        employee_code=emp_code,
+        full_name=payload.full_name.strip(),
+        email=str(payload.email).lower() if payload.email else (login_email or None),
+        phone=payload.phone.strip(),
+        gender=payload.gender,
+        licence_number=lic_no,
         licence_expiry=payload.licence_expiry,
         specializations=payload.specializations,
         hourly_rate=payload.hourly_rate,
@@ -83,16 +215,34 @@ def create_instructor(
         is_active=payload.is_active,
     )
     db.add(instructor)
+
+    created_auth_uid: uuid.UUID | None = None
     try:
+        db.flush()
+        if payload.create_login:
+            created_auth_uid = await _provision_instructor_login(
+                db=db,
+                auth_service=auth_service,
+                ctx=ctx,
+                instructor=instructor,
+                login_email=login_email,
+                temp_password=payload.temp_password or "",
+            )
         db.commit()
         db.refresh(instructor)
+    except SupabaseAuthError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
     except IntegrityError as exc:
         db.rollback()
+        if created_auth_uid is not None:
+            await auth_service.admin_delete_user(auth_user_id=str(created_auth_uid))
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=handle_integrity_error(exc),
         ) from exc
-    return InstructorRead.model_validate(instructor)
+
+    return _to_instructor_read(db, instructor)
 
 
 @router.get(
@@ -113,13 +263,13 @@ def get_instructor(
     ).scalar_one_or_none()
     if instructor is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instructor not found.")
-    return InstructorRead.model_validate(instructor)
+    return _to_instructor_read(db, instructor)
 
 
 @router.patch(
     "/{instructor_id}",
     response_model=InstructorRead,
-    summary="Update instructor details",
+    summary="Update instructor details (syncs linked SchoolMember active status)",
 )
 def update_instructor(
     instructor_id: uuid.UUID,
@@ -145,6 +295,17 @@ def update_instructor(
         updates["email"] = str(updates["email"]).lower()
     for field, value in updates.items():
         setattr(instructor, field, value)
+
+    if "is_active" in updates and instructor.user_id is not None:
+        member = db.execute(
+            select(SchoolMember).where(
+                SchoolMember.school_id == ctx.school_id,
+                SchoolMember.user_id == instructor.user_id,
+            )
+        ).scalar_one_or_none()
+        if member is not None:
+            member.is_active = bool(updates["is_active"])
+
     try:
         db.commit()
         db.refresh(instructor)
@@ -154,7 +315,75 @@ def update_instructor(
             status_code=status.HTTP_409_CONFLICT,
             detail=handle_integrity_error(exc),
         ) from exc
-    return InstructorRead.model_validate(instructor)
+    return _to_instructor_read(db, instructor)
+
+
+@router.patch(
+    "/{instructor_id}/account",
+    response_model=InstructorRead,
+    summary="Provision/reset instructor login credentials or activate/deactivate access (Owner only)",
+)
+async def update_instructor_account(
+    instructor_id: uuid.UUID,
+    payload: InstructorAccountUpdateRequest,
+    ctx: Annotated[SchoolContext, Depends(require_school_owner)],
+    db: Annotated[Session, Depends(get_db)],
+    auth_service: Annotated[SupabaseAuthService, Depends(get_supabase_auth_service)],
+) -> InstructorRead:
+    instructor = db.execute(
+        select(Instructor).where(
+            Instructor.id == instructor_id,
+            Instructor.school_id == ctx.school_id,
+        )
+    ).scalar_one_or_none()
+    if instructor is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instructor not found.")
+
+    created_auth_uid: uuid.UUID | None = None
+    try:
+        if payload.temp_password:
+            login_email = str(payload.login_email or instructor.email or "").strip().lower()
+            if not login_email:
+                raise HTTPException(
+                    status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    detail="A login email is required to provision instructor credentials.",
+                )
+            created_auth_uid = await _provision_instructor_login(
+                db=db,
+                auth_service=auth_service,
+                ctx=ctx,
+                instructor=instructor,
+                login_email=login_email,
+                temp_password=payload.temp_password,
+            )
+
+        if payload.is_active is not None:
+            instructor.is_active = payload.is_active
+            if instructor.user_id is not None:
+                member = db.execute(
+                    select(SchoolMember).where(
+                        SchoolMember.school_id == ctx.school_id,
+                        SchoolMember.user_id == instructor.user_id,
+                    )
+                ).scalar_one_or_none()
+                if member is not None:
+                    member.is_active = payload.is_active
+
+        db.commit()
+        db.refresh(instructor)
+    except SupabaseAuthError as exc:
+        db.rollback()
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    except IntegrityError as exc:
+        db.rollback()
+        if created_auth_uid is not None:
+            await auth_service.admin_delete_user(auth_user_id=str(created_auth_uid))
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=handle_integrity_error(exc),
+        ) from exc
+
+    return _to_instructor_read(db, instructor)
 
 
 @router.delete(

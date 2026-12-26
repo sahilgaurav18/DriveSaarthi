@@ -4,6 +4,7 @@ import React, { useMemo, useState } from "react";
 import {
   AlertCircle,
   Eye,
+  Loader2,
   Mail,
   Pencil,
   Phone,
@@ -20,6 +21,8 @@ import {
   AccountCredentialsFields,
 } from "@/components/shared/AccountCredentialsFields";
 import { AccountStatusBadge } from "@/components/shared/AccountStatusBadge";
+import { ApiError } from "@/lib/api-client";
+import { instructorService } from "@/services/instructor.service";
 import {
   formatDateShort,
   formatShiftLabel,
@@ -42,6 +45,10 @@ export function InstructorsModule() {
     students,
     lessons,
     globalSearch,
+    dataSource,
+    apiSyncing,
+    refreshFromBackend,
+    pushToast,
     addInstructor,
     updateInstructor,
     deleteInstructor,
@@ -53,6 +60,7 @@ export function InstructorsModule() {
   const [editing, setEditing] = useState<InstructorRecord | null>(null);
   const [viewingId, setViewingId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<{
     name: string;
@@ -146,13 +154,13 @@ export function InstructorsModule() {
   const closeModal = () => {
     setFormOpen(false);
     setConfirmation(null);
-    // Clear any in-memory temp password immediately on close
     setTempPassword("");
     setConfirmPassword("");
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setError(null);
     if (!form.name.trim()) return setError("Instructor name is required.");
     const digits = form.phone.replace(/\D/g, "");
     if (!/^\d{10}$/.test(digits)) return setError("Enter a valid 10-digit phone number.");
@@ -161,23 +169,106 @@ export function InstructorsModule() {
     }
     if (form.shiftStart >= form.shiftEnd) return setError("Shift end must be after shift start.");
 
+    const loginEmail = (loginIdentifier || form.email).trim().toLowerCase();
     if (createLogin) {
-      const loginId = (loginIdentifier || form.email).trim();
-      if (loginId.length < 3) return setError("Enter a valid login username or email.");
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(loginEmail)) {
+        return setError("Enter a valid login email address for this instructor.");
+      }
       if (tempPassword.length < 8) {
         return setError("Temporary password must be at least 8 characters.");
       }
       if (tempPassword !== confirmPassword) return setError("Temporary passwords do not match.");
     }
 
+    // Live FastAPI + Supabase PostgreSQL persistence
+    if (dataSource === "api") {
+      setSaving(true);
+      const specs = form.specialty
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const isActive = form.status !== "Off Duty" && form.status !== "On Leave";
+      try {
+        if (editing) {
+          const updated = await instructorService.update(editing.id, {
+            full_name: form.name.trim(),
+            phone: digits,
+            email: form.email.trim().toLowerCase() || null,
+            specializations: specs.length > 0 ? specs : ["Car Learner"],
+            working_hours: {
+              shift_start: form.shiftStart,
+              shift_end: form.shiftEnd,
+              days: form.workingDays,
+            },
+            is_active: isActive,
+          });
+          let finalRecord = updated;
+          if (createLogin) {
+            finalRecord = await instructorService.updateAccount(editing.id, {
+              login_email: loginEmail,
+              temp_password: tempPassword,
+              is_active: true,
+            });
+          }
+          await refreshFromBackend();
+          pushToast("success", "Instructor updated", `${finalRecord.full_name} saved to database.`);
+          setConfirmation({
+            name: finalRecord.full_name,
+            loginIdentifier: createLogin ? loginEmail : (finalRecord.email ?? undefined),
+            accountStatus: finalRecord.has_login_account
+              ? finalRecord.login_active ? "Active" : "Inactive"
+              : "Not Created",
+            tempPassword: createLogin ? tempPassword : undefined,
+          });
+        } else {
+          const created = await instructorService.create({
+            full_name: form.name.trim(),
+            phone: digits,
+            email: form.email.trim().toLowerCase() || (createLogin ? loginEmail : null),
+            specializations: specs.length > 0 ? specs : ["Car Learner"],
+            working_hours: {
+              shift_start: form.shiftStart,
+              shift_end: form.shiftEnd,
+              days: form.workingDays,
+            },
+            is_active: isActive,
+            create_login: createLogin,
+            login_email: createLogin ? loginEmail : undefined,
+            temp_password: createLogin ? tempPassword : undefined,
+          });
+          await refreshFromBackend();
+          pushToast(
+            "success",
+            "Instructor saved",
+            `${created.full_name} is saved permanently in the database.`
+          );
+          setConfirmation({
+            name: created.full_name,
+            loginIdentifier: createLogin ? loginEmail : (created.email ?? undefined),
+            accountStatus: created.has_login_account
+              ? created.login_active ? "Active" : "Inactive"
+              : "Not Created",
+            tempPassword: createLogin ? tempPassword : undefined,
+          });
+        }
+        setTempPassword("");
+        setConfirmPassword("");
+      } catch (err) {
+        const msg = err instanceof ApiError ? err.detail : "Failed to save instructor.";
+        setError(msg);
+        pushToast("error", "Save failed", msg);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    // Local preview fallback (when unauthenticated without JWT)
     const nextAccountStatus: LoginAccountStatus = createLogin
       ? "Pending Activation"
       : editing?.accountStatus ?? "Not Created";
-    const nextLoginId = createLogin
-      ? (loginIdentifier || form.email).trim().toLowerCase()
-      : editing?.loginIdentifier;
+    const nextLoginId = createLogin ? loginEmail : editing?.loginIdentifier;
 
-    // Never persist tempPassword — only save profile & non-secret accountStatus metadata!
     const payload = {
       name: form.name.trim(),
       phone: digits,
@@ -206,6 +297,50 @@ export function InstructorsModule() {
     });
     setTempPassword("");
     setConfirmPassword("");
+  };
+
+  const handleToggleAccount = async (ins: InstructorRecord, nextActive: boolean) => {
+    if (dataSource === "api") {
+      try {
+        await instructorService.updateAccount(ins.id, { is_active: nextActive });
+        await refreshFromBackend();
+        pushToast(
+          "success",
+          nextActive ? "Account activated" : "Account deactivated",
+          `${ins.name}'s login access is now ${nextActive ? "Active" : "Inactive"}.`
+        );
+      } catch (err) {
+        pushToast(
+          "error",
+          "Account update failed",
+          err instanceof ApiError ? err.detail : "Could not update instructor access."
+        );
+      }
+      return;
+    }
+    updateInstructor(ins.id, { accountStatus: nextActive ? "Active" : "Inactive" });
+  };
+
+  const handleDelete = async () => {
+    if (!deleteId) return;
+    if (dataSource === "api") {
+      try {
+        await instructorService.remove(deleteId);
+        await refreshFromBackend();
+        pushToast("success", "Instructor deleted", "Record removed from database.");
+      } catch (err) {
+        pushToast(
+          "error",
+          "Delete failed",
+          err instanceof ApiError ? err.detail : "Instructor may have bookings; deactivate instead."
+        );
+      } finally {
+        setDeleteId(null);
+      }
+      return;
+    }
+    deleteInstructor(deleteId);
+    setDeleteId(null);
   };
 
   const toggleDay = (day: string) => {
@@ -243,7 +378,10 @@ export function InstructorsModule() {
       <div className="flex items-center gap-2 rounded-xl border border-[#176B87]/20 bg-[#176B87]/5 px-4 py-2.5 text-xs text-[#101D32]">
         <ShieldCheck className="h-4 w-4 shrink-0 text-[#176B87]" />
         <span>
-          Role is automatically locked to <strong>Instructor</strong>. Instructors sign in via the common Login page (<code>/auth/login</code>) once backend account provisioning is connected.
+          Role is automatically locked to <strong>Instructor</strong>.{" "}
+          {dataSource === "api"
+            ? "Connected to live database — instructors and login credentials save permanently via Supabase Auth & PostgreSQL."
+            : "Instructors sign in via the common Login page once authenticated with the backend."}
         </span>
       </div>
 
@@ -272,98 +410,116 @@ export function InstructorsModule() {
           </select>
         </div>
 
-        <div className="mt-4 grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
-          {filtered.map((ins) => {
-            const veh = vehicles.find((v) => v.id === ins.assignedVehicleId);
-            const assignedStudentsCount = students.filter((s) => s.instructorId === ins.id).length;
-            const insLessons = lessons.filter((l) => l.instructorId === ins.id);
-            const completedCount = insLessons.filter((l) => l.status === "Completed").length;
-            const acctStatus: LoginAccountStatus = ins.accountStatus ?? "Not Created";
-            return (
-              <div key={ins.id} className="flex flex-col rounded-xl border border-slate-200 bg-white p-4 transition-colors hover:border-[#176B87]/40">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex items-center gap-1.5">
-                      <h2 className="text-sm font-bold text-slate-900">{ins.name}</h2>
-                      {ins.isWoman && (
-                        <span className="rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700">
-                          Woman
-                        </span>
-                      )}
+        {apiSyncing && instructors.length === 0 ? (
+          <div className="py-12 text-center text-xs text-slate-500">
+            <Loader2 className="mx-auto mb-2 h-5 w-5 animate-spin text-[#176B87]" />
+            Loading instructors from database...
+          </div>
+        ) : filtered.length === 0 ? (
+          <div className="py-12 text-center text-xs text-slate-500">
+            No instructors found. Click <strong>Add Instructor</strong> to add one.
+          </div>
+        ) : (
+          <div className="mt-4 grid grid-cols-1 gap-3.5 md:grid-cols-2 xl:grid-cols-3">
+            {filtered.map((ins) => {
+              const veh = vehicles.find((v) => v.id === ins.assignedVehicleId);
+              const assignedStudentsCount = students.filter((s) => s.instructorId === ins.id).length;
+              const insLessons = lessons.filter((l) => l.instructorId === ins.id);
+              const completedCount = insLessons.filter((l) => l.status === "Completed").length;
+              const acctStatus: LoginAccountStatus = ins.accountStatus ?? "Not Created";
+              return (
+                <div key={ins.id} className="flex flex-col rounded-xl border border-slate-200 bg-white p-4 transition-colors hover:border-[#176B87]/40">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="flex items-center gap-1.5">
+                        <h2 className="text-sm font-bold text-slate-900">{ins.name}</h2>
+                        {ins.isWoman && (
+                          <span className="rounded bg-teal-50 px-1.5 py-0.5 text-[10px] font-semibold text-teal-700">
+                            Woman
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-xs text-slate-500">{ins.specialty}</p>
                     </div>
-                    <p className="text-xs text-slate-500">{ins.specialty}</p>
+                    <StatusPill label={ins.status} />
                   </div>
-                  <StatusPill label={ins.status} />
-                </div>
 
-                <dl className="mt-3 space-y-1.5 border-t border-slate-100 pt-3 text-xs">
-                  <div className="flex justify-between"><dt className="text-slate-500">Shift</dt><dd className="font-medium text-slate-800">{formatShiftLabel(ins.shiftStart, ins.shiftEnd)}</dd></div>
-                  <div className="flex justify-between"><dt className="text-slate-500">Vehicle</dt><dd className="font-mono text-[11px] font-semibold text-slate-800">{veh?.reg ?? "Unassigned"}</dd></div>
-                  <div className="flex justify-between"><dt className="text-slate-500">Students / Lessons</dt><dd className="font-semibold text-slate-800">{assignedStudentsCount} / {insLessons.length} ({completedCount} done)</dd></div>
-                  <div className="flex justify-between"><dt className="text-slate-500">Rating</dt><dd className="inline-flex items-center gap-1 font-semibold text-amber-600"><Star className="h-3 w-3 fill-amber-400 text-amber-400" /> {ins.rating.toFixed(1)} • {ins.experienceYears}y</dd></div>
-                  <div className="flex items-center justify-between gap-2 pt-1">
-                    <dt className="text-slate-500">Login Access</dt>
-                    <dd className="flex flex-col items-end gap-0.5">
-                      <AccountStatusBadge status={acctStatus} />
-                      {ins.loginIdentifier && (
-                        <span className="max-w-[140px] truncate font-mono text-[10px] text-slate-400">
-                          {ins.loginIdentifier}
-                        </span>
+                  <dl className="mt-3 space-y-1.5 border-t border-slate-100 pt-3 text-xs">
+                    <div className="flex justify-between"><dt className="text-slate-500">Shift</dt><dd className="font-medium text-slate-800">{formatShiftLabel(ins.shiftStart, ins.shiftEnd)}</dd></div>
+                    <div className="flex justify-between"><dt className="text-slate-500">Vehicle</dt><dd className="font-mono text-[11px] font-semibold text-slate-800">{veh?.reg ?? "Unassigned"}</dd></div>
+                    <div className="flex justify-between"><dt className="text-slate-500">Students / Lessons</dt><dd className="font-semibold text-slate-800">{assignedStudentsCount} / {insLessons.length} ({completedCount} done)</dd></div>
+                    <div className="flex justify-between"><dt className="text-slate-500">Rating</dt><dd className="inline-flex items-center gap-1 font-semibold text-amber-600"><Star className="h-3 w-3 fill-amber-400 text-amber-400" /> {ins.rating.toFixed(1)} • {ins.experienceYears}y</dd></div>
+                    <div className="flex items-center justify-between gap-2 pt-1">
+                      <dt className="text-slate-500">Login Access</dt>
+                      <dd className="flex flex-col items-end gap-0.5">
+                        <AccountStatusBadge status={acctStatus} />
+                        {ins.loginIdentifier && (
+                          <span className="max-w-[140px] truncate font-mono text-[10px] text-slate-400">
+                            {ins.loginIdentifier}
+                          </span>
+                        )}
+                      </dd>
+                    </div>
+                  </dl>
+
+                  <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
+                    <select
+                      aria-label={`Availability for ${ins.name}`}
+                      value={ins.status}
+                      onChange={(e) => {
+                        const next = e.target.value as InstructorStatus;
+                        if (dataSource === "api") {
+                          void handleToggleAccount(ins, next !== "Off Duty" && next !== "On Leave");
+                        } else {
+                          updateInstructor(ins.id, { status: next });
+                        }
+                      }}
+                      className="h-7 rounded border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700"
+                    >
+                      <option value="On Shift">On Shift</option>
+                      <option value="Available">Available</option>
+                      <option value="Off Duty">Off Duty</option>
+                      <option value="On Leave">On Leave</option>
+                    </select>
+                    <div className="flex items-center gap-1">
+                      {acctStatus === "Not Created" ? (
+                        <button
+                          type="button"
+                          onClick={() => openEdit(ins, true)}
+                          title="Create login credentials"
+                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#176B87]/30 bg-[#176B87]/5 px-2 text-[10px] font-semibold text-[#176B87] hover:bg-[#176B87]/10"
+                        >
+                          <UserCheck className="h-3 w-3" /> Enable Login
+                        </button>
+                      ) : acctStatus === "Active" ? (
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleAccount(ins, false)}
+                          title="Deactivate login account"
+                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 text-[10px] font-semibold text-rose-700 hover:bg-rose-100"
+                        >
+                          <UserX className="h-3 w-3" /> Deactivate
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => void handleToggleAccount(ins, true)}
+                          title="Activate login account"
+                          className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-2 text-[10px] font-semibold text-teal-700 hover:bg-teal-100"
+                        >
+                          <UserCheck className="h-3 w-3" /> Activate
+                        </button>
                       )}
-                    </dd>
-                  </div>
-                </dl>
-
-                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-                  <select
-                    aria-label={`Availability for ${ins.name}`}
-                    value={ins.status}
-                    onChange={(e) => updateInstructor(ins.id, { status: e.target.value as InstructorStatus })}
-                    className="h-7 rounded border border-slate-200 bg-white px-2 text-[11px] font-medium text-slate-700"
-                  >
-                    <option value="On Shift">On Shift</option>
-                    <option value="Available">Available</option>
-                    <option value="Off Duty">Off Duty</option>
-                    <option value="On Leave">On Leave</option>
-                  </select>
-                  <div className="flex items-center gap-1">
-                    {acctStatus === "Not Created" ? (
-                      <button
-                        type="button"
-                        onClick={() => openEdit(ins, true)}
-                        title="Create login credentials"
-                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-[#176B87]/30 bg-[#176B87]/5 px-2 text-[10px] font-semibold text-[#176B87] hover:bg-[#176B87]/10"
-                      >
-                        <UserCheck className="h-3 w-3" /> Enable Login
-                      </button>
-                    ) : acctStatus === "Active" ? (
-                      <button
-                        type="button"
-                        onClick={() => updateInstructor(ins.id, { accountStatus: "Inactive" })}
-                        title="Deactivate login account"
-                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-rose-200 bg-rose-50 px-2 text-[10px] font-semibold text-rose-700 hover:bg-rose-100"
-                      >
-                        <UserX className="h-3 w-3" /> Deactivate
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => updateInstructor(ins.id, { accountStatus: "Active" })}
-                        title="Activate login account"
-                        className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-md border border-teal-200 bg-teal-50 px-2 text-[10px] font-semibold text-teal-700 hover:bg-teal-100"
-                      >
-                        <UserCheck className="h-3 w-3" /> Activate
-                      </button>
-                    )}
-                    <button type="button" onClick={() => setViewingId(ins.id)} title="View profile" className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-indigo-700"><Eye className="h-3.5 w-3.5" /></button>
-                    <button type="button" onClick={() => openEdit(ins)} title="Edit" className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"><Pencil className="h-3.5 w-3.5" /></button>
-                    <button type="button" onClick={() => setDeleteId(ins.id)} title="Delete" className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                      <button type="button" onClick={() => setViewingId(ins.id)} title="View profile" className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-indigo-700"><Eye className="h-3.5 w-3.5" /></button>
+                      <button type="button" onClick={() => openEdit(ins)} title="Edit" className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-slate-100 hover:text-slate-900"><Pencil className="h-3.5 w-3.5" /></button>
+                      <button type="button" onClick={() => setDeleteId(ins.id)} title="Delete" className="cursor-pointer rounded-md p-1.5 text-slate-500 hover:bg-rose-50 hover:text-rose-600"><Trash2 className="h-3.5 w-3.5" /></button>
+                    </div>
                   </div>
                 </div>
-              </div>
-            );
-          })}
-        </div>
+              );
+            })}
+          </div>
+        )}
       </section>
 
       {/* Add / Edit Modal */}
@@ -434,9 +590,10 @@ export function InstructorsModule() {
             />
 
             <div className="flex justify-end gap-2 pt-2">
-              <button type="button" onClick={closeModal} className="h-9 cursor-pointer rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-700">Cancel</button>
-              <button type="submit" className="h-9 cursor-pointer rounded-lg bg-[#101D32] px-4 text-xs font-semibold text-white hover:bg-[#176B87]">
-                {editing ? "Save Changes" : "Save Instructor"}
+              <button type="button" onClick={closeModal} disabled={saving} className="h-9 cursor-pointer rounded-lg border border-slate-200 px-4 text-xs font-semibold text-slate-700">Cancel</button>
+              <button type="submit" disabled={saving} className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-lg bg-[#101D32] px-4 text-xs font-semibold text-white hover:bg-[#176B87] disabled:opacity-60">
+                {saving && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                {saving ? "Saving..." : editing ? "Save Changes" : "Save Instructor"}
               </button>
             </div>
           </form>
@@ -517,12 +674,8 @@ export function InstructorsModule() {
         description={deleteTarget ? `Remove ${deleteTarget.name} from your instructors list?` : ""}
         confirmLabel="Delete"
         onCancel={() => setDeleteId(null)}
-        onConfirm={() => {
-          if (deleteId) deleteInstructor(deleteId);
-          setDeleteId(null);
-        }}
+        onConfirm={() => void handleDelete()}
       />
     </div>
   );
 }
-

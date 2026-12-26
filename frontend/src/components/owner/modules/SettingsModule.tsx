@@ -3,6 +3,14 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { RotateCcw, Save, ShieldCheck, Upload } from "lucide-react";
+import {
+  AUTH_SESSION_UPDATED_EVENT,
+  AuthServiceError,
+  changePassword,
+  fetchCurrentUser,
+  getStoredSession,
+  updateCurrentUserProfile,
+} from "@/services/auth.service";
 import { WEEK_DAYS } from "@/services/owner-mock.service";
 import { ConfirmDialog } from "../ConfirmDialog";
 import { useOwnerStore } from "../OwnerStoreProvider";
@@ -11,20 +19,62 @@ const inputCls =
   "mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100";
 
 export function SettingsModule() {
-  const { settings, courses, updateSettings, resetSettings, resetAllDemoData, pushToast } =
-    useOwnerStore();
+  const {
+    dataSource,
+    settings,
+    courses,
+    updateSettings,
+    resetSettings,
+    resetAllDemoData,
+    pushToast,
+  } = useOwnerStore();
 
   const [tab, setTab] = useState<"school" | "rules" | "notifications" | "account">("school");
   const [draft, setDraft] = useState(settings);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
 
-  // Change password UI state
+  // Authenticated personal user profile state (kept separate from school settings)
+  const [profileForm, setProfileForm] = useState({
+    fullName: "",
+    email: "",
+    phone: "",
+    avatarUrl: "",
+  });
+  const [profileSaving, setProfileSaving] = useState(false);
   const [pwForm, setPwForm] = useState({ current: "", next: "", confirm: "" });
   const [pwError, setPwError] = useState<string | null>(null);
+  const [pwSaving, setPwSaving] = useState(false);
 
   useEffect(() => {
     setDraft(settings);
   }, [settings]);
+
+  useEffect(() => {
+    const syncProfile = () => {
+      const session = getStoredSession();
+      if (!session) return;
+      setProfileForm({
+        fullName: session.fullName || "",
+        email: session.email || "",
+        phone: session.phone || "",
+        avatarUrl: session.avatarUrl || "",
+      });
+    };
+    syncProfile();
+    if (dataSource === "api") {
+      void fetchCurrentUser().then((fresh) => {
+        if (!fresh) return;
+        setProfileForm({
+          fullName: fresh.fullName || "",
+          email: fresh.email || "",
+          phone: fresh.phone || "",
+          avatarUrl: fresh.avatarUrl || "",
+        });
+      }).catch(() => {});
+    }
+    window.addEventListener(AUTH_SESSION_UPDATED_EVENT, syncProfile);
+    return () => window.removeEventListener(AUTH_SESSION_UPDATED_EVENT, syncProfile);
+  }, [dataSource]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -64,22 +114,90 @@ export function SettingsModule() {
     }));
   };
 
+  const handleProfileUpdate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!profileForm.fullName.trim()) {
+      pushToast("error", "Name required", "Full name cannot be empty.");
+      return;
+    }
+    if (dataSource === "api") {
+      setProfileSaving(true);
+      try {
+        await updateCurrentUserProfile({
+          full_name: profileForm.fullName.trim(),
+          phone: profileForm.phone.trim() || undefined,
+          avatar_url: profileForm.avatarUrl.trim() || null,
+        });
+        updateSettings({ ownerName: profileForm.fullName.trim() });
+        pushToast("success", "Profile updated", "Saved to your account.");
+      } catch (err) {
+        pushToast(
+          "error",
+          "Profile update failed",
+          err instanceof AuthServiceError ? err.message : "Could not update profile."
+        );
+      } finally {
+        setProfileSaving(false);
+      }
+      return;
+    }
+    updateSettings({ ownerName: profileForm.fullName.trim() });
+  };
+
+  const handlePasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwError(null);
+    if (!pwForm.current) return setPwError("Enter your current password.");
+    if (pwForm.next.length < 8) return setPwError("New password must be at least 8 characters.");
+    if (pwForm.next !== pwForm.confirm) return setPwError("New passwords do not match.");
+    if (pwForm.next === pwForm.current) {
+      return setPwError("New password must be different from your current password.");
+    }
+
+    if (dataSource !== "api") {
+      setPwError("Sign in with a live backend account to change your password.");
+      return;
+    }
+
+    setPwSaving(true);
+    try {
+      const res = await changePassword({
+        currentPassword: pwForm.current,
+        newPassword: pwForm.next,
+      });
+      setPwForm({ current: "", next: "", confirm: "" });
+      pushToast("success", "Password updated", res.message);
+    } catch (err) {
+      setPwError(
+        err instanceof AuthServiceError
+          ? err.message
+          : "Unable to change password right now."
+      );
+    } finally {
+      setPwSaving(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-lg font-bold tracking-tight text-slate-900">School Settings</h1>
           <p className="text-xs text-slate-500">
-            Configure profile, logo, working hours, fee rules, alerts &amp; account security (saved in localStorage)
+            {dataSource === "api"
+              ? "Manage school profile, working hours, fee rules, alerts & account security (synced to database)"
+              : "Configure profile, logo, working hours, fee rules, alerts & account security (local preview mode)"}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() => setConfirmResetAll(true)}
-          className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-600 hover:bg-rose-50"
-        >
-          <RotateCcw className="h-3.5 w-3.5" /> Reset All Demo Data
-        </button>
+        {dataSource !== "api" && (
+          <button
+            type="button"
+            onClick={() => setConfirmResetAll(true)}
+            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-rose-200 bg-white px-3 text-xs font-semibold text-rose-600 hover:bg-rose-50"
+          >
+            <RotateCcw className="h-3.5 w-3.5" /> Reset All Demo Data
+          </button>
+        )}
       </div>
 
       <div className="flex flex-wrap gap-2">
@@ -110,7 +228,15 @@ export function SettingsModule() {
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
-              updateSettings(draft);
+              updateSettings({
+                schoolName: draft.schoolName,
+                gstNumber: draft.gstNumber,
+                email: draft.email,
+                phone: draft.phone,
+                address: draft.address,
+                city: draft.city,
+                logoDataUrl: draft.logoDataUrl,
+              });
             }}
           >
             <div className="flex flex-wrap items-center gap-4 rounded-lg border border-slate-200 bg-slate-50 p-4">
@@ -163,7 +289,15 @@ export function SettingsModule() {
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
-              updateSettings(draft);
+              updateSettings({
+                workingDays: draft.workingDays,
+                openTime: draft.openTime,
+                closeTime: draft.closeTime,
+                gstRate: draft.gstRate,
+                extraLessonFee: draft.extraLessonFee,
+                lateCancelHours: draft.lateCancelHours,
+                llMinTestDays: draft.llMinTestDays,
+              });
             }}
           >
             <div>
@@ -201,7 +335,9 @@ export function SettingsModule() {
                 <Link href="/owner/courses" className="font-semibold text-indigo-700 hover:underline">Manage Courses &amp; Fees</Link>
               </div>
               <p className="mt-1 text-slate-500">
-                {courses.map((c) => `${c.name} (₹${c.fee.toLocaleString("en-IN")})`).join(" • ")}
+                {courses.length === 0
+                  ? "No courses created yet. Create a course before enrolling students."
+                  : courses.map((c) => `${c.name} (₹${c.fee.toLocaleString("en-IN")})`).join(" • ")}
               </p>
             </div>
 
@@ -246,47 +382,65 @@ export function SettingsModule() {
 
         {tab === "account" && (
           <div className="space-y-6">
-            <form
-              className="space-y-3.5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                updateSettings({ ownerName: draft.ownerName, email: draft.email });
-              }}
-            >
-              <h2 className="text-sm font-bold text-slate-900">Owner Profile</h2>
+            <form className="space-y-3.5" onSubmit={handleProfileUpdate}>
+              <h2 className="text-sm font-bold text-slate-900">My Profile</h2>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div><label className="text-xs font-semibold text-slate-700">Owner Full Name</label><input className={inputCls} value={draft.ownerName} onChange={(e) => setDraft({ ...draft, ownerName: e.target.value })} /></div>
-                <div><label className="text-xs font-semibold text-slate-700">Owner Email</label><input type="email" className={inputCls} value={draft.email} onChange={(e) => setDraft({ ...draft, email: e.target.value })} /></div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700">Full Name</label>
+                  <input
+                    className={inputCls}
+                    value={profileForm.fullName}
+                    onChange={(e) => setProfileForm({ ...profileForm, fullName: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700">Email Address</label>
+                  <input
+                    type="email"
+                    disabled
+                    className={`${inputCls} disabled:bg-slate-50 disabled:text-slate-500`}
+                    value={profileForm.email}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700">Phone Number</label>
+                  <input
+                    type="tel"
+                    className={inputCls}
+                    value={profileForm.phone}
+                    onChange={(e) => setProfileForm({ ...profileForm, phone: e.target.value })}
+                    placeholder="Optional"
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-700">Profile Image URL</label>
+                  <input
+                    type="url"
+                    className={inputCls}
+                    value={profileForm.avatarUrl}
+                    onChange={(e) => setProfileForm({ ...profileForm, avatarUrl: e.target.value })}
+                    placeholder="https://..."
+                  />
+                </div>
               </div>
-              <button type="submit" className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-indigo-700">
-                <Save className="h-3.5 w-3.5" /> Update Profile
+              <button type="submit" disabled={profileSaving} className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
+                <Save className="h-3.5 w-3.5" /> {profileSaving ? "Saving..." : "Update Profile"}
               </button>
             </form>
 
-            <form
-              className="space-y-3.5 border-t border-slate-200 pt-5"
-              onSubmit={(e) => {
-                e.preventDefault();
-                setPwError(null);
-                if (!pwForm.current) return setPwError("Enter your current password.");
-                if (pwForm.next.length < 8) return setPwError("New password must be at least 8 characters.");
-                if (pwForm.next !== pwForm.confirm) return setPwError("New passwords do not match.");
-                setPwForm({ current: "", next: "", confirm: "" });
-                pushToast("success", "Password updated (demo)", "Demo UI verified — connect backend auth API to persist.");
-              }}
-            >
+            <form className="space-y-3.5 border-t border-slate-200 pt-5" onSubmit={handlePasswordChange}>
               <div className="flex items-center gap-2">
                 <ShieldCheck className="h-4 w-4 text-teal-600" />
                 <h2 className="text-sm font-bold text-slate-900">Change Password</h2>
               </div>
               {pwError && <p className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">{pwError}</p>}
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                <div><label className="text-xs font-semibold text-slate-700">Current Password</label><input type="password" className={inputCls} value={pwForm.current} onChange={(e) => setPwForm({ ...pwForm, current: e.target.value })} /></div>
-                <div><label className="text-xs font-semibold text-slate-700">New Password</label><input type="password" className={inputCls} value={pwForm.next} onChange={(e) => setPwForm({ ...pwForm, next: e.target.value })} /></div>
-                <div><label className="text-xs font-semibold text-slate-700">Confirm Password</label><input type="password" className={inputCls} value={pwForm.confirm} onChange={(e) => setPwForm({ ...pwForm, confirm: e.target.value })} /></div>
+                <div><label className="text-xs font-semibold text-slate-700">Current Password</label><input type="password" className={inputCls} disabled={pwSaving} value={pwForm.current} onChange={(e) => setPwForm({ ...pwForm, current: e.target.value })} /></div>
+                <div><label className="text-xs font-semibold text-slate-700">New Password</label><input type="password" className={inputCls} disabled={pwSaving} value={pwForm.next} onChange={(e) => setPwForm({ ...pwForm, next: e.target.value })} /></div>
+                <div><label className="text-xs font-semibold text-slate-700">Confirm Password</label><input type="password" className={inputCls} disabled={pwSaving} value={pwForm.confirm} onChange={(e) => setPwForm({ ...pwForm, confirm: e.target.value })} /></div>
               </div>
-              <button type="submit" className="h-8 cursor-pointer rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50">
-                Change Password
+              <button type="submit" disabled={pwSaving} className="h-8 cursor-pointer rounded-lg border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 disabled:opacity-50">
+                {pwSaving ? "Updating..." : "Change Password"}
               </button>
             </form>
           </div>
@@ -307,4 +461,3 @@ export function SettingsModule() {
     </div>
   );
 }
-

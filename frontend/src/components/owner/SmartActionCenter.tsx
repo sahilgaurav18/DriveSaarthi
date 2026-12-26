@@ -16,14 +16,14 @@ import { useOwnerStore } from "./OwnerStoreProvider";
 import { StatusPill } from "./StatusPill";
 
 const ICONS = {
-  payment: { Icon: CreditCard, cls: "bg-indigo-50 text-indigo-600" },
-  lesson: { Icon: Calendar, cls: "bg-blue-50 text-blue-600" },
+  payment: { Icon: CreditCard, cls: "bg-[#3978E8]/10 text-[#3978E8]" },
+  lesson: { Icon: Calendar, cls: "bg-[#172B4D]/8 text-[#172B4D]" },
   maintenance: { Icon: Wrench, cls: "bg-amber-50 text-amber-600" },
-  followup: { Icon: MessageSquare, cls: "bg-teal-50 text-teal-600" },
+  followup: { Icon: MessageSquare, cls: "bg-[#17AFA0]/12 text-[#0F766E]" },
   licence: { Icon: FileBadge, cls: "bg-rose-50 text-rose-600" },
 };
 
-export function SmartActionCenter() {
+export const SmartActionCenter = React.memo(function SmartActionCenter() {
   const router = useRouter();
   const {
     actions,
@@ -49,35 +49,35 @@ export function SmartActionCenter() {
   };
 
   return (
-    <section className="flex flex-col rounded-xl border border-slate-200 bg-white p-4 shadow-[0_1px_3px_rgba(15,23,42,0.04)] sm:p-5">
+    <section className="flex h-full flex-col rounded-2xl border border-[#E8EDF4] bg-white p-5 shadow-[0_1px_3px_rgba(23,43,77,0.04)] transition-shadow duration-200 hover:shadow-[0_8px_24px_-12px_rgba(23,43,77,0.12)]">
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h2 className="text-sm font-semibold text-slate-900">Smart Action Center</h2>
-          <p className="mt-0.5 text-xs text-slate-500">
-            Live alerts for dues, fleet, licences &amp; follow-ups
+          <h2 className="text-sm font-semibold text-[#172B4D]">Alerts &amp; Reminders</h2>
+          <p className="mt-0.5 text-xs text-[#64748B]">
+            Dues, fleet, licences &amp; follow-ups
           </p>
         </div>
-        <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-semibold text-indigo-700 ring-1 ring-indigo-100">
+        <span className="rounded-full bg-[#3978E8]/10 px-2.5 py-0.5 text-[10px] font-semibold text-[#3978E8] tabular-nums">
           {openCount} open
         </span>
       </div>
 
       {actions.length === 0 ? (
-        <div className="mt-6 rounded-lg border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-xs text-slate-500">
+        <div className="mt-5 flex flex-1 items-center justify-center rounded-xl border border-dashed border-[#E8EDF4] bg-[#F5F7FB]/70 p-6 text-center text-xs text-[#64748B]">
           All caught up — no pending alerts.
         </div>
       ) : (
-        <ul className="mt-3.5 space-y-2.5">
+        <ul className="mt-4 space-y-2.5">
           {actions.slice(0, 5).map((item) => {
             const isDone = resolvedActionIds.includes(item.id);
             const { Icon, cls } = ICONS[item.category];
             return (
               <li
                 key={item.id}
-                className={`rounded-lg border p-3 transition-colors ${
+                className={`rounded-xl border p-3 transition-all duration-150 ${
                   isDone
-                    ? "border-slate-100 bg-slate-50/70 opacity-65"
-                    : "border-slate-200 bg-white hover:border-indigo-200"
+                    ? "border-[#E8EDF4]/70 bg-[#F5F7FB]/60 opacity-65"
+                    : "border-[#E8EDF4] bg-white hover:border-[#3978E8]/40 hover:bg-[#F5F7FB]/40"
                 }`}
               >
                 <div className="flex items-start gap-2.5">
@@ -88,14 +88,14 @@ export function SmartActionCenter() {
                     <div className="flex items-start justify-between gap-2">
                       <p
                         className={`truncate text-xs font-semibold ${
-                          isDone ? "line-through text-slate-500" : "text-slate-900"
+                          isDone ? "line-through text-[#64748B]" : "text-[#172B4D]"
                         }`}
                       >
                         {item.title}
                       </p>
                       <StatusPill label={isDone ? "Completed" : item.priority} />
                     </div>
-                    <p className="mt-0.5 text-[11px] text-slate-500">{item.meta}</p>
+                    <p className="mt-0.5 text-[11px] text-[#64748B]">{item.meta}</p>
                   </div>
                 </div>
 
@@ -103,7 +103,7 @@ export function SmartActionCenter() {
                   <button
                     type="button"
                     onClick={() => handleAction(item)}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-indigo-700"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#172B4D] px-2.5 py-1 text-[11px] font-semibold text-white transition-all duration-150 hover:bg-[#3978E8] active:scale-[0.98]"
                   >
                     <span>{item.ctaLabel}</span>
                     <ArrowRight className="h-3 w-3" />
@@ -111,7 +111,7 @@ export function SmartActionCenter() {
                   <button
                     type="button"
                     onClick={() => toggleActionResolved(item.id)}
-                    className="inline-flex cursor-pointer items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-800"
+                    className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-medium text-[#64748B] transition-colors duration-150 hover:bg-[#F5F7FB] hover:text-[#172B4D]"
                   >
                     <Check className="h-3 w-3" />
                     <span>{isDone ? "Reopen" : "Done"}</span>
@@ -124,4 +124,4 @@ export function SmartActionCenter() {
       )}
     </section>
   );
-}
+});

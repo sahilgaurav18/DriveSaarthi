@@ -34,6 +34,10 @@ class Instructor(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
         UniqueConstraint("school_id", "user_id", name="uq_instructors_school_user"),
         CheckConstraint("max_daily_lessons > 0", name="max_daily_lessons_positive"),
         CheckConstraint("hourly_rate >= 0", name="hourly_rate_non_negative"),
+        CheckConstraint(
+            "gender IS NULL OR gender IN ('female', 'male', 'non_binary', 'unspecified')",
+            name="gender_valid",
+        ),
         Index("ix_instructors_school_active", "school_id", "is_active"),
     )
 
@@ -47,6 +51,7 @@ class Instructor(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)
     email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     phone: Mapped[str] = mapped_column(String(30), nullable=False)
+    gender: Mapped[str | None] = mapped_column(String(20), nullable=True)
     licence_number: Mapped[str] = mapped_column(String(80), nullable=False)
     licence_expiry: Mapped[date | None] = mapped_column(Date, nullable=True)
     specializations: Mapped[list[str] | None] = mapped_column(JSON, nullable=True)

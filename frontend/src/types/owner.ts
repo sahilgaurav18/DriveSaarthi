@@ -9,6 +9,7 @@ export type OwnerSectionId =
   | "schedule"
   | "attendance"
   | "payments"
+  | "expenses"
   | "licences"
   | "reports"
   | "settings";
@@ -68,6 +69,8 @@ export interface StudentRecord {
   address: string;
   courseId: string;
   course: string;
+  enrollmentId?: string;
+  admissionNumber?: string;
   enrolledDate: string; // YYYY-MM-DD
   totalFee: number;
   lessonsDone: number;
