@@ -1556,7 +1556,7 @@ bugfix/database-migration
 
 ---
 
-# ❤️ 28. Acknowledgements
+# 28. Acknowledgements
 
 DriveSaarthi is built around the vision of making driving school management more organized, transparent, efficient, and accessible.
 
