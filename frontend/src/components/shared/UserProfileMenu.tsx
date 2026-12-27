@@ -219,6 +219,36 @@ export function UserProfileMenu({
                     <span>Account Settings</span>
                   </Link>
                 </>
+              ) : user.role === "student" ? (
+                <>
+                  <Link
+                    href="/student/dashboard"
+                    role="menuitem"
+                    onClick={() => setOpen(false)}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-[#101D32]"
+                  >
+                    <LayoutDashboard className="h-4 w-4 text-slate-400" />
+                    <span>Dashboard</span>
+                  </Link>
+                  <Link
+                    href="/student/profile"
+                    role="menuitem"
+                    onClick={() => setOpen(false)}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-[#101D32]"
+                  >
+                    <User className="h-4 w-4 text-slate-400" />
+                    <span>My Profile</span>
+                  </Link>
+                  <Link
+                    href="/student/settings"
+                    role="menuitem"
+                    onClick={() => setOpen(false)}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-[13px] font-medium text-slate-700 transition-colors hover:bg-slate-100 hover:text-[#101D32]"
+                  >
+                    <Settings className="h-4 w-4 text-slate-400" />
+                    <span>Settings</span>
+                  </Link>
+                </>
               ) : (
                 <Link
                   href={portalDashboardHref}

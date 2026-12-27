@@ -4,6 +4,7 @@ import {
   CourseReadApi,
   MessageResponse,
   PaginatedResponse,
+  PublicCourseOptionApi,
 } from "@/types/api";
 
 export interface CourseCreatePayload {
@@ -21,6 +22,12 @@ export interface CourseCreatePayload {
 }
 
 export const courseService = {
+  listPublicBySchool: (schoolId: string) =>
+    api.get<PublicCourseOptionApi[]>(`/public/schools/${schoolId}/courses`, {
+      skipAuth: true,
+      skipSchoolHeader: true,
+    }),
+
   list: (params?: {
     page?: number;
     page_size?: number;

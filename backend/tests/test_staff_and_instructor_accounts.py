@@ -181,6 +181,15 @@ def test_instructor_provisioning_isolation_and_tenant_boundary(
         headers=owner_a,
     )
     assert enr.status_code == 201
+    approved = client.patch(
+        f"/api/v1/students/{s1['id']}/admission",
+        json={
+            "admission_status": "admitted",
+            "confirmation_note": "Admission and fee checks completed.",
+        },
+        headers=owner_a,
+    )
+    assert approved.status_code == 200, approved.text
 
     # 4. Instructor can see ONLY assigned student s1 (s2 returns 403!)
     from app.models.user import User
@@ -197,6 +206,98 @@ def test_instructor_provisioning_isolation_and_tenant_boundary(
 
     assert client.get(f"/api/v1/students/{s1['id']}", headers=inst_headers).status_code == 200
     assert client.get(f"/api/v1/students/{s2['id']}", headers=inst_headers).status_code == 403
+    evaluation = client.post(
+        "/api/v1/progress",
+        headers=inst_headers,
+        json={
+            "student_id": s1["id"],
+            "enrollment_id": enr.json()["id"],
+            "instructor_id": instructor["id"],
+            "skill_area": "Parking",
+            "score": 70,
+            "status": "competent",
+        },
+    )
+    assert evaluation.status_code == 201, evaluation.text
+    assert evaluation.json()["instructor_id"] == instructor["id"]
+    assert client.post(
+        "/api/v1/progress",
+        headers=inst_headers,
+        json={
+            "student_id": s2["id"],
+            "skill_area": "Parking",
+            "score": 70,
+            "status": "competent",
+        },
+    ).status_code == 403
+    assert client.get(
+        f"/api/v1/progress/students/{s2['id']}",
+        headers=inst_headers,
+    ).status_code == 403
+    assert client.get(
+        f"/api/v1/progress/students/{s1['id']}",
+        headers=inst_headers,
+    ).status_code == 200
+    second_instructor = client.post(
+        "/api/v1/instructors",
+        headers=owner_a,
+        json={
+            "full_name": "Second Instructor",
+            "phone": "9000000003",
+        },
+    )
+    assert second_instructor.status_code == 201, second_instructor.text
+    visible_instructors = client.get("/api/v1/instructors", headers=inst_headers)
+    assert visible_instructors.status_code == 200
+    assert visible_instructors.json()["total"] == 1
+    assert visible_instructors.json()["items"][0]["id"] == instructor["id"]
+
+    first_vehicle = client.post(
+        "/api/v1/vehicles",
+        headers=owner_a,
+        json={
+            "registration_number": "MH12IN1001",
+            "make": "Maruti",
+            "model": "Swift",
+            "assigned_instructor_id": instructor["id"],
+        },
+    )
+    second_vehicle = client.post(
+        "/api/v1/vehicles",
+        headers=owner_a,
+        json={
+            "registration_number": "MH12IN1002",
+            "make": "Hyundai",
+            "model": "i10",
+        },
+    )
+    assert first_vehicle.status_code == 201, first_vehicle.text
+    assert second_vehicle.status_code == 201, second_vehicle.text
+    assert client.get("/api/v1/vehicles", headers=inst_headers).json()["total"] == 1
+    assert client.get(f"/api/v1/vehicles/{first_vehicle.json()['id']}", headers=inst_headers).status_code == 200
+    assert client.get(f"/api/v1/vehicles/{second_vehicle.json()['id']}", headers=inst_headers).status_code == 404
+    issue = client.post(
+        "/api/v1/maintenance/issues",
+        headers=inst_headers,
+        json={
+            "vehicle_id": first_vehicle.json()["id"],
+            "description": "Clutch slipping during hill starts.",
+        },
+    )
+    assert issue.status_code == 201, issue.text
+    assert client.get("/api/v1/maintenance", headers=owner_a).json()["total"] == 1
+    assert client.get(
+        f"/api/v1/vehicles/{first_vehicle.json()['id']}",
+        headers=owner_a,
+    ).json()["status"] == "maintenance"
+    reassign = client.patch(
+        f"/api/v1/instructors/{instructor['id']}",
+        headers=owner_a,
+        json={"assigned_vehicle_id": second_vehicle.json()["id"]},
+    )
+    assert reassign.status_code == 200, reassign.text
+    assert client.get("/api/v1/vehicles", headers=inst_headers).json()["items"][0]["id"] == second_vehicle.json()["id"]
+    assert client.get(f"/api/v1/vehicles/{first_vehicle.json()['id']}", headers=inst_headers).status_code == 404
 
     # 5. Deactivating instructor login immediately revokes access
     deact = client.patch(

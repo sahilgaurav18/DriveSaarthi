@@ -33,8 +33,12 @@ class Enquiry(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
     __tablename__ = "enquiries"
     __table_args__ = (
         CheckConstraint(
-            "status IN ('new', 'contacted', 'follow_up', 'converted', 'lost')",
+            "status IN ('new', 'assigned', 'in_progress', 'responded', 'closed', 'contacted', 'follow_up', 'admission_interested', 'converted', 'lost')",
             name="status_valid",
+        ),
+        CheckConstraint(
+            "owner_approval_status IS NULL OR owner_approval_status IN ('pending', 'approved', 'rejected')",
+            name="owner_approval_status_valid",
         ),
         Index("ix_enquiries_school_status", "school_id", "status"),
         Index("ix_enquiries_school_follow_up", "school_id", "follow_up_date"),
@@ -42,6 +46,13 @@ class Enquiry(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
     )
 
     full_name: Mapped[str] = mapped_column(String(200), nullable=False)
+    subject: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
     phone: Mapped[str] = mapped_column(String(30), nullable=False, index=True)
     email: Mapped[str | None] = mapped_column(String(320), nullable=True)
     source: Mapped[str] = mapped_column(String(60), default="Walk-in", nullable=False)
@@ -67,6 +78,8 @@ class Enquiry(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
     )
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_archived: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    owner_approval_status: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    owner_approval_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     follow_up_notes: Mapped[list[EnquiryNote]] = relationship(
         "EnquiryNote",
@@ -96,6 +109,7 @@ class EnquiryNote(Base, UUIDPrimaryKeyMixin, TenantMixin):
         nullable=True,
     )
     note: Mapped[str] = mapped_column(Text, nullable=False)
+    is_internal: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     follow_up_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

@@ -5,7 +5,9 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, Field
+import re
+
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 from app.models.base import UserRole
 from app.schemas.common import ORMModel
@@ -64,6 +66,34 @@ class StudentActivateRequest(BaseModel):
     password: str = Field(min_length=8, max_length=128)
 
 
+class StudentInvitationValidateRequest(BaseModel):
+    token: str = Field(min_length=16, max_length=256)
+
+
+class StudentRegisterRequest(BaseModel):
+    """Public student self-registration (does not grant a school membership)."""
+
+    email: EmailStr
+    password: str = Field(min_length=8, max_length=128)
+    full_name: str = Field(min_length=2, max_length=200)
+    phone: str = Field(min_length=7, max_length=30)
+    terms_accepted: bool
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, value: str) -> str:
+        if re.fullmatch(r"\+?[0-9][0-9\-\s]{6,28}[0-9]", value.strip()) is None:
+            raise ValueError("Enter a valid mobile number.")
+        return value.strip()
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        if len(value) < 8 or not re.search(r"[A-Za-z]", value) or not re.search(r"\d", value):
+            raise ValueError("Password must be at least 8 characters and include letters and numbers.")
+        return value
+
+
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=128)
@@ -98,6 +128,7 @@ class UserRead(ORMModel):
     full_name: str
     phone: str | None = None
     avatar_url: str | None = None
+    registration_role: UserRole | None = None
     is_active: bool
     is_super_admin: bool
     last_login_at: datetime | None = None

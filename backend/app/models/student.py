@@ -39,9 +39,21 @@ class Student(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
     __tablename__ = "students"
     __table_args__ = (
         UniqueConstraint("school_id", "admission_number", name="uq_students_school_admission_no"),
+        Index(
+            "uq_students_school_user",
+            "school_id",
+            "user_id",
+            unique=True,
+            postgresql_where=text("user_id IS NOT NULL"),
+            sqlite_where=text("user_id IS NOT NULL"),
+        ),
         CheckConstraint(
             "status IN ('inquiry', 'active', 'on_hold', 'completed', 'dropped')",
             name="status_valid",
+        ),
+        CheckConstraint(
+            "admission_status IN ('admission_processing', 'documents_pending', 'payment_pending', 'admitted', 'rejected', 'cancelled')",
+            name="admission_status_valid",
         ),
         Index("ix_students_school_status", "school_id", "status"),
         Index("ix_students_school_phone", "school_id", "phone"),
@@ -73,6 +85,13 @@ class Student(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
     id_proof_document_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     photo_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     admission_date: Mapped[date] = mapped_column(Date, default=date.today, nullable=False)
+    admission_status: Mapped[str] = mapped_column(
+        String(30),
+        default="admitted",
+        nullable=False,
+    )
+    batch_name: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    section: Mapped[str | None] = mapped_column(String(80), nullable=True)
     status: Mapped[str] = mapped_column(
         String(30),
         default=StudentStatus.ACTIVE.value,
@@ -88,6 +107,35 @@ class Student(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
 
     def __repr__(self) -> str:
         return f"<Student id={self.id} admission={self.admission_number!r}>"
+
+
+class StudentAdmissionEvent(Base, UUIDPrimaryKeyMixin, TenantMixin):
+    """Immutable audit event for admission lifecycle changes."""
+
+    __tablename__ = "student_admission_events"
+    __table_args__ = (
+        Index("ix_student_admission_events_student_created", "student_id", "created_at"),
+    )
+
+    student_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("students.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    actor_user_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        nullable=True,
+    )
+    from_status: Mapped[str] = mapped_column(String(30), nullable=False)
+    to_status: Mapped[str] = mapped_column(String(30), nullable=False)
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=utcnow,
+        nullable=False,
+    )
 
 
 class Enrollment(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):

@@ -76,6 +76,7 @@ class SupabaseAuthService:
         password: str,
         full_name: str,
         phone: str | None = None,
+        redirect_to: str | None = None,
     ) -> dict[str, Any]:
         """Register a new Supabase Auth user (user_metadata holds profile display info only)."""
         base_url, anon_key = self._ensure_configured()
@@ -92,6 +93,7 @@ class SupabaseAuthService:
             try:
                 resp = await client.post(
                     f"{base_url}/auth/v1/signup",
+                    params={"redirect_to": redirect_to} if redirect_to else None,
                     json=payload,
                     headers=headers,
                 )
@@ -219,6 +221,33 @@ class SupabaseAuthService:
                 return u
         return None
 
+    async def admin_get_user(self, *, auth_user_id: str) -> dict[str, Any]:
+        """Fetch authoritative Supabase Auth state for a locally known user."""
+        base_url, service_key = self._ensure_admin_configured()
+        headers = {
+            "apikey": service_key,
+            "Authorization": f"Bearer {service_key}",
+        }
+        async with self._client() as client:
+            try:
+                resp = await client.get(
+                    f"{base_url}/auth/v1/admin/users/{auth_user_id}",
+                    headers=headers,
+                )
+            except httpx.RequestError as exc:
+                logger.error("Supabase admin get user error: %s", exc)
+                raise SupabaseAuthError("Authentication service unavailable.", 503) from exc
+
+        if resp.status_code >= 400:
+            raise SupabaseAuthError(
+                self._extract_error(resp, "Unable to verify this account's email address."),
+                status_code=resp.status_code if resp.status_code < 500 else 502,
+            )
+        user = resp.json()
+        if not isinstance(user, dict) or not user.get("id"):
+            raise SupabaseAuthError("Supabase Auth returned an invalid user profile.", 502)
+        return user
+
     async def admin_create_user(
         self,
         *,
@@ -340,6 +369,34 @@ class SupabaseAuthService:
         if resp.status_code >= 400:
             raise SupabaseAuthError(
                 self._extract_error(resp, "Unable to initiate password recovery."),
+                status_code=resp.status_code if resp.status_code < 500 else 502,
+            )
+
+    async def resend_verification(
+        self,
+        *,
+        email: str,
+        redirect_to: str | None = None,
+    ) -> None:
+        base_url, anon_key = self._ensure_configured()
+        headers = {"apikey": anon_key, "Content-Type": "application/json"}
+        params: dict[str, str] = {}
+        if redirect_to:
+            params["redirect_to"] = redirect_to
+        async with self._client() as client:
+            try:
+                resp = await client.post(
+                    f"{base_url}/auth/v1/resend",
+                    params=params or None,
+                    json={"type": "signup", "email": email.strip().lower()},
+                    headers=headers,
+                )
+            except httpx.RequestError as exc:
+                logger.error("Supabase verification resend network error: %s", exc)
+                raise SupabaseAuthError("Authentication service unavailable.", 503) from exc
+        if resp.status_code >= 400:
+            raise SupabaseAuthError(
+                self._extract_error(resp, "Unable to resend verification email."),
                 status_code=resp.status_code if resp.status_code < 500 else 502,
             )
 

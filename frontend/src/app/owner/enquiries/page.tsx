@@ -1,6 +1,6 @@
 "use client";
-import { InquiriesModule } from "@/components/owner/modules/InquiriesModule";
+import { LiveInquiriesModule } from "@/components/owner/modules/LiveInquiriesModule";
 export default function OwnerEnquiriesPage() {
-  return <InquiriesModule />;
+  return <LiveInquiriesModule />;
 }
 

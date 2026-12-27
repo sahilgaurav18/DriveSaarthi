@@ -7,9 +7,11 @@ from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.base import UserRole
+from app.models.user import User
 from tests.conftest import create_user_and_membership
 
 
@@ -106,11 +108,20 @@ def test_full_driving_school_lifecycle(
     vehicle_id = veh_res.json()["id"]
 
     # 5. Register student & link user account
-    stud_user, _ = create_user_and_membership(
-        db_session,
-        email="student@saarthidrive.in",
-        full_name="Riya Kulkarni",
+    signup = client.post(
+        "/api/v1/auth/register-student",
+        json={
+            "email": "student@saarthidrive.in",
+            "password": "StudentPassword123",
+            "full_name": "Riya Kulkarni",
+            "phone": "+919822233344",
+            "terms_accepted": True,
+        },
     )
+    assert signup.status_code == 201, signup.text
+    stud_user = db_session.execute(
+        select(User).where(User.email == "student@saarthidrive.in")
+    ).scalar_one()
     client.post(
         "/api/v1/schools/members",
         headers=owner_h,
@@ -120,7 +131,6 @@ def test_full_driving_school_lifecycle(
         "/api/v1/students",
         headers=owner_h,
         json={
-            "user_id": str(stud_user.id),
             "full_name": "Riya Kulkarni",
             "email": "student@saarthidrive.in",
             "phone": "+919822233344",
@@ -128,6 +138,12 @@ def test_full_driving_school_lifecycle(
     )
     assert stud_res.status_code == 201
     student_id = stud_res.json()["id"]
+    linked = client.post(
+        f"/api/v1/students/{student_id}/link-registration",
+        headers=owner_h,
+        json={"email": "student@saarthidrive.in"},
+    )
+    assert linked.status_code == 200, linked.text
 
     # 6. Enroll student -> auto-creates invoice
     enr_res = client.post(
@@ -142,6 +158,16 @@ def test_full_driving_school_lifecycle(
     )
     assert enr_res.status_code == 201
     enrollment_id = enr_res.json()["id"]
+    assert enr_res.json()["status"] == "paused"
+    confirmed = client.patch(
+        f"/api/v1/students/{student_id}/admission",
+        headers=owner_h,
+        json={
+            "admission_status": "admitted",
+            "confirmation_note": "Admission requirements checked by school staff.",
+        },
+    )
+    assert confirmed.status_code == 200, confirmed.text
 
     invoices = client.get("/api/v1/payments/invoices", headers=owner_h).json()["items"]
     assert len(invoices) == 1

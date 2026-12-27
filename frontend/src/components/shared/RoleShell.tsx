@@ -46,10 +46,16 @@ function RoleShellInner({
   const router = useRouter();
   const { settings } = useOwnerStore();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const visibleNavItems =
+    user.role === "student" && !user.hasActiveSchoolMembership
+      ? navItems.filter((item) =>
+          ["/student/dashboard", "/student/profile", "/student/support", "/student/notifications"].includes(item.href)
+        )
+      : navItems;
 
   const activeItem =
-    navItems.find((i) => pathname === i.href || pathname.startsWith(`${i.href}/`)) ??
-    navItems[0];
+    visibleNavItems.find((i) => pathname === i.href || pathname.startsWith(`${i.href}/`)) ??
+    visibleNavItems[0];
 
   const handleSignOut = async () => {
     await logoutUser();
@@ -58,7 +64,7 @@ function RoleShellInner({
 
   const renderNav = (onClick?: () => void) => (
     <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-      {navItems.map((item) => {
+      {visibleNavItems.map((item) => {
         const Icon = item.icon;
         const active = activeItem?.href === item.href;
         return (
@@ -85,7 +91,7 @@ function RoleShellInner({
       {/* Desktop sidebar */}
       <aside className="hidden w-60 shrink-0 flex-col border-r border-slate-200 bg-white print:hidden lg:flex">
         <div className="flex h-14 items-center border-b border-slate-200 px-4">
-          <Link href={navItems[0]?.href ?? "/"} className="flex items-center gap-2">
+          <Link href={visibleNavItems[0]?.href ?? "/"} className="flex items-center gap-2">
             {settings.logoDataUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={settings.logoDataUrl} alt={settings.schoolName} className="h-8 w-auto object-contain" />

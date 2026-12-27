@@ -205,6 +205,11 @@ function buildUrl(
   return url.toString();
 }
 
+const inFlightGets = new Map<string, Promise<unknown>>();
+let cachedHealth: { data: BackendHealthStatus; ts: number } | null = null;
+let inFlightHealth: Promise<BackendHealthStatus> | null = null;
+const HEALTH_CACHE_TTL_MS = 60_000;
+
 export async function apiRequest<T>(
   path: string,
   options: RequestOptions = {},
@@ -239,64 +244,88 @@ export async function apiRequest<T>(
     headers.set("X-School-Id", effectiveSchoolId);
   }
 
-  let response: Response;
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 20000);
-  try {
-    response = await fetch(buildUrl(path, query), {
-      ...rest,
-      signal: rest.signal ?? controller.signal,
-      headers,
-      body:
-        body === undefined
-          ? undefined
-          : isFormData
-          ? (body as FormData)
-          : JSON.stringify(body),
-    });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === "AbortError") {
-      throw new ApiError(408, "Request timed out. Please check your connection and try again.");
+  const method = (rest.method ?? "GET").toUpperCase();
+  const fullUrl = buildUrl(path, query);
+  const canDedupe = method === "GET" && body === undefined && !rest.signal && !isRetry;
+  const dedupeKey = canDedupe
+    ? `${fullUrl}|${headers.get("Authorization") ?? ""}|${headers.get("X-School-Id") ?? ""}`
+    : "";
+
+  if (canDedupe) {
+    const existing = inFlightGets.get(dedupeKey);
+    if (existing) return existing as Promise<T>;
+  }
+
+  const execute = async (): Promise<T> => {
+    let response: Response;
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 20000);
+    try {
+      response = await fetch(fullUrl, {
+        ...rest,
+        signal: rest.signal ?? controller.signal,
+        headers,
+        body:
+          body === undefined
+            ? undefined
+            : isFormData
+            ? (body as FormData)
+            : JSON.stringify(body),
+      });
+    } catch (err) {
+      if (err instanceof DOMException && err.name === "AbortError") {
+        throw new ApiError(408, "Request timed out. Please check your connection and try again.");
+      }
+      throw new ApiError(
+        0,
+        `Unable to reach the DriveSaarthi API at ${API_BASE_URL}. Confirm the FastAPI server is running.`
+      );
+    } finally {
+      clearTimeout(timeoutId);
     }
-    throw new ApiError(
-      0,
-      `Unable to reach the DriveSaarthi API at ${API_BASE_URL}. Confirm the FastAPI server is running.`
-    );
-  } finally {
-    clearTimeout(timeoutId);
-  }
 
-  // Attempt one silent refresh on 401 for non-auth routes.
-  const isAuthEndpoint =
-    path.startsWith("/auth/login") ||
-    path.startsWith("/auth/refresh") ||
-    path.startsWith("/auth/register");
+    // Attempt one silent refresh on 401 for non-auth routes.
+    const isAuthEndpoint =
+      path.startsWith("/auth/login") ||
+      path.startsWith("/auth/refresh") ||
+      path.startsWith("/auth/register");
 
-  if (response.status === 401 && !skipAuth && !isRetry && !isAuthEndpoint) {
-    const newToken = await attemptTokenRefresh();
-    if (newToken) {
-      return apiRequest<T>(path, options, true);
+    if (response.status === 401 && !skipAuth && !isRetry && !isAuthEndpoint) {
+      const newToken = await attemptTokenRefresh();
+      if (newToken) {
+        return apiRequest<T>(path, options, true);
+      }
     }
+
+    if (response.status === 204) {
+      return undefined as T;
+    }
+
+    const contentType = response.headers.get("content-type") ?? "";
+    const parsedBody = contentType.includes("application/json")
+      ? await response.json().catch(() => null)
+      : await response.text().catch(() => null);
+
+    if (!response.ok) {
+      const { detail, code } = parseErrorDetail(
+        parsedBody,
+        response.statusText || `Request failed (${response.status})`
+      );
+      throw new ApiError(response.status, detail, code);
+    }
+
+    return parsedBody as T;
+  };
+
+  if (!canDedupe) {
+    return execute();
   }
 
-  if (response.status === 204) {
-    return undefined as T;
-  }
-
-  const contentType = response.headers.get("content-type") ?? "";
-  const parsedBody = contentType.includes("application/json")
-    ? await response.json().catch(() => null)
-    : await response.text().catch(() => null);
-
-  if (!response.ok) {
-    const { detail, code } = parseErrorDetail(
-      parsedBody,
-      response.statusText || `Request failed (${response.status})`
-    );
-    throw new ApiError(response.status, detail, code);
-  }
-
-  return parsedBody as T;
+  const promise = execute().finally(() => {
+    inFlightGets.delete(dedupeKey);
+  });
+  inFlightGets.set(dedupeKey, promise);
+  return promise;
 }
 
 export const api = {
@@ -320,46 +349,60 @@ export interface BackendHealthStatus {
   apiBaseUrl: string;
 }
 
-export async function checkBackendHealth(): Promise<BackendHealthStatus> {
-  const result: BackendHealthStatus = {
-    apiOk: false,
-    dbOk: false,
-    apiBaseUrl: API_BASE_URL,
-  };
-
-  try {
-    const res = await fetch(`${API_ORIGIN}/health`, { cache: "no-store" });
-    if (res.ok) {
-      const data = (await res.json()) as {
-        status?: string;
-        service?: string;
-        version?: string;
-        environment?: string;
-      };
-      result.apiOk = data.status === "ok";
-      result.service = data.service;
-      result.version = data.version;
-      result.environment = data.environment;
-    }
-  } catch {
-    return result;
+export async function checkBackendHealth(force = false): Promise<BackendHealthStatus> {
+  if (!force && cachedHealth && Date.now() - cachedHealth.ts < HEALTH_CACHE_TTL_MS) {
+    return cachedHealth.data;
+  }
+  if (!force && inFlightHealth) {
+    return inFlightHealth;
   }
 
-  if (result.apiOk) {
+  inFlightHealth = (async () => {
+    const result: BackendHealthStatus = {
+      apiOk: false,
+      dbOk: false,
+      apiBaseUrl: API_BASE_URL,
+    };
+
     try {
-      const dbRes = await fetch(`${API_ORIGIN}/health/db`, { cache: "no-store" });
-      const dbData = (await dbRes.json().catch(() => null)) as {
-        status?: string;
-        database?: string;
-      } | null;
-      result.dbOk = dbRes.ok && dbData?.status === "ok";
-      result.dbMessage = dbData?.database;
+      const res = await fetch(`${API_ORIGIN}/health`, { cache: "no-store" });
+      if (res.ok) {
+        const data = (await res.json()) as {
+          status?: string;
+          service?: string;
+          version?: string;
+          environment?: string;
+        };
+        result.apiOk = data.status === "ok";
+        result.service = data.service;
+        result.version = data.version;
+        result.environment = data.environment;
+      }
     } catch {
-      result.dbOk = false;
-      result.dbMessage = "Database health endpoint unreachable.";
+      return result;
     }
-  }
 
-  return result;
+    if (result.apiOk) {
+      try {
+        const dbRes = await fetch(`${API_ORIGIN}/health/db`, { cache: "no-store" });
+        const dbData = (await dbRes.json().catch(() => null)) as {
+          status?: string;
+          database?: string;
+        } | null;
+        result.dbOk = dbRes.ok && dbData?.status === "ok";
+        result.dbMessage = dbData?.database;
+      } catch {
+        result.dbOk = false;
+        result.dbMessage = "Database health endpoint unreachable.";
+      }
+    }
+
+    cachedHealth = { data: result, ts: Date.now() };
+    return result;
+  })().finally(() => {
+    inFlightHealth = null;
+  });
+
+  return inFlightHealth;
 }
 

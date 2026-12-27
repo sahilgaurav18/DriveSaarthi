@@ -22,11 +22,25 @@ from app.api.deps import (
     require_school_staff,
 )
 from app.core.database import get_db, handle_integrity_error
-from app.models.base import InvoiceStatus, PaymentMethod, PaymentStatus, UserRole, utcnow
+from app.models.base import (
+    EnrollmentStatus,
+    InvoiceStatus,
+    NotificationCategory,
+    NotificationChannel,
+    PaymentMethod,
+    PaymentStatus,
+    StudentStatus,
+    UserRole,
+    utcnow,
+)
+from app.models.instructor import Instructor
+from app.models.notification import Notification
 from app.models.payment import Invoice, Payment
 from app.models.payment_adjustment import PaymentAdjustment
-from app.models.student import Student
+from app.models.school import SchoolMember
+from app.models.student import Enrollment, Student
 from app.schemas.common import PaginatedResponse
+from app.services.notifications import create_notification
 from app.schemas.payment import (
     FeeBreakdownResponse,
     FeeCalculateRequest,
@@ -47,6 +61,162 @@ from app.services.payments import (
 )
 
 router = APIRouter(prefix="/payments", tags=["Fees & Payments"])
+
+
+def _notify_once(
+    db: Session,
+    *,
+    school_id: uuid.UUID,
+    recipient_user_id: uuid.UUID | None,
+    student_id: uuid.UUID | None,
+    category: NotificationCategory,
+    title: str,
+    message: str,
+    metadata_json: dict | None = None,
+) -> None:
+    if recipient_user_id is None and student_id is None:
+        return
+    filters = [
+        Notification.school_id == school_id,
+        Notification.category == category.value,
+        Notification.title == title,
+        Notification.message == message,
+    ]
+    if recipient_user_id is not None:
+        filters.append(Notification.recipient_user_id == recipient_user_id)
+    if student_id is not None:
+        filters.append(Notification.student_id == student_id)
+    if db.execute(select(Notification.id).where(*filters).limit(1)).first() is not None:
+        return
+    create_notification(
+        db,
+        school_id=school_id,
+        recipient_user_id=recipient_user_id,
+        student_id=student_id,
+        channel=NotificationChannel.IN_APP,
+        category=category,
+        title=title,
+        message=message,
+        metadata_json=metadata_json,
+    )
+
+
+def _sync_paid_enrollment_and_notify(
+    db: Session,
+    *,
+    ctx: SchoolContext,
+    payment: Payment,
+    invoice: Invoice | None,
+) -> None:
+    """Keep Student, Instructor, Staff, and Owner synchronized after verified payment."""
+    if payment.status != PaymentStatus.COMPLETED.value:
+        return
+
+    student = db.execute(
+        select(Student).where(
+            Student.id == payment.student_id,
+            Student.school_id == ctx.school_id,
+        )
+    ).scalar_one_or_none()
+    if student is None:
+        return
+
+    _notify_once(
+        db,
+        school_id=ctx.school_id,
+        recipient_user_id=student.user_id,
+        student_id=student.id,
+        category=NotificationCategory.PAYMENT_DUE,
+        title="Payment Confirmed",
+        message=(
+            f"We verified your payment of ₹{payment.amount:,.2f} "
+            f"(Receipt {payment.receipt_number})."
+        ),
+        metadata_json={"payment_id": str(payment.id), "receipt_number": payment.receipt_number},
+    )
+
+    if invoice is None or invoice.enrollment_id is None:
+        return
+    if invoice.status != InvoiceStatus.PAID.value:
+        return
+
+    enrollment = db.execute(
+        select(Enrollment).where(
+            Enrollment.id == invoice.enrollment_id,
+            Enrollment.school_id == ctx.school_id,
+            Enrollment.student_id == student.id,
+        )
+    ).scalar_one_or_none()
+    if enrollment is None:
+        return
+
+    activated = False
+    if (
+        enrollment.status == EnrollmentStatus.PAUSED.value
+        and student.status == StudentStatus.ACTIVE.value
+        and student.admission_status == "admitted"
+    ):
+        enrollment.status = EnrollmentStatus.ACTIVE.value
+        activated = True
+
+    if activated:
+        _notify_once(
+            db,
+            school_id=ctx.school_id,
+            recipient_user_id=student.user_id,
+            student_id=student.id,
+            category=NotificationCategory.GENERAL,
+            title="Course Enrollment Activated",
+            message=(
+                f"Your enrollment for invoice {invoice.invoice_number} is now active. "
+                "You can schedule your driving lessons."
+            ),
+            metadata_json={"enrollment_id": str(enrollment.id), "invoice_id": str(invoice.id)},
+        )
+        if enrollment.assigned_instructor_id is not None:
+            instructor = db.execute(
+                select(Instructor).where(
+                    Instructor.id == enrollment.assigned_instructor_id,
+                    Instructor.school_id == ctx.school_id,
+                )
+            ).scalar_one_or_none()
+            if instructor is not None and instructor.user_id is not None:
+                _notify_once(
+                    db,
+                    school_id=ctx.school_id,
+                    recipient_user_id=instructor.user_id,
+                    student_id=student.id,
+                    category=NotificationCategory.GENERAL,
+                    title="New Active Student Assigned",
+                    message=(
+                        f"{student.full_name} ({student.admission_number}) has an active "
+                        "paid enrollment assigned to you."
+                    ),
+                    metadata_json={"enrollment_id": str(enrollment.id)},
+                )
+        mgmt_users = db.execute(
+            select(SchoolMember.user_id).where(
+                SchoolMember.school_id == ctx.school_id,
+                SchoolMember.is_active.is_(True),
+                SchoolMember.role.in_((UserRole.SCHOOL_OWNER.value, UserRole.STAFF.value)),
+            )
+        ).scalars().all()
+        for uid in mgmt_users:
+            if uid == ctx.user.id:
+                continue
+            _notify_once(
+                db,
+                school_id=ctx.school_id,
+                recipient_user_id=uid,
+                student_id=student.id,
+                category=NotificationCategory.GENERAL,
+                title="Enrollment Activated After Payment",
+                message=(
+                    f"{student.full_name}'s enrollment is now active following "
+                    f"verified payment {payment.receipt_number}."
+                ),
+                metadata_json={"enrollment_id": str(enrollment.id), "payment_id": str(payment.id)},
+            )
 
 
 @router.post(
@@ -446,6 +616,7 @@ def record_payment(
         db.flush()
         if invoice is not None:
             recalculate_invoice_balance(db, invoice)
+        _sync_paid_enrollment_and_notify(db, ctx=ctx, payment=payment, invoice=invoice)
         db.commit()
         db.refresh(payment)
     except IntegrityError as exc:

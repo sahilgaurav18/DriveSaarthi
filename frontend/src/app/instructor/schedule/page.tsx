@@ -14,8 +14,8 @@ export default function InstructorSchedulePage() {
   const me = useMemo(
     () =>
       instructors.find(
-        (i) => i.email.toLowerCase() === (session?.email ?? "").toLowerCase()
-      ) ?? instructors[0],
+        (i) => session?.email && i.email.toLowerCase() === session.email.toLowerCase()
+      ) ?? null,
     [instructors, session]
   );
 

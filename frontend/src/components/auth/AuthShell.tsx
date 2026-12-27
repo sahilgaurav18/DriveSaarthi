@@ -79,7 +79,7 @@ export function AuthShell({
         </div>
 
         <p className="text-center text-xs text-slate-400">
-          © 2026 DriveSaarthi • Frontend demo authentication preview
+          © 2026 DriveSaarthi • Secure account access
         </p>
       </div>
 

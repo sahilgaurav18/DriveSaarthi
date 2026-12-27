@@ -18,9 +18,11 @@ from app.api.deps import (
 )
 from app.core.database import get_db
 from app.models.base import SkillStatus, UserRole, utcnow
+from app.models.booking import Booking
 from app.models.course import Course
 from app.models.progress import LessonProgress
 from app.models.student import Enrollment, Student
+from app.models.instructor import Instructor
 from app.schemas.progress import (
     LessonProgressCreate,
     LessonProgressRead,
@@ -29,6 +31,39 @@ from app.schemas.progress import (
 )
 
 router = APIRouter(prefix="/progress", tags=["Learning Progress"])
+
+
+def _require_assigned_student(
+    ctx: SchoolContext,
+    db: Session,
+    student_id: uuid.UUID,
+) -> Instructor:
+    instructor = get_current_instructor_record(ctx, db)
+    if instructor is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Instructor profile is not linked to your account.",
+        )
+    enrollment_assignment = db.execute(
+        select(Enrollment.id).where(
+            Enrollment.school_id == ctx.school_id,
+            Enrollment.student_id == student_id,
+            Enrollment.assigned_instructor_id == instructor.id,
+        ).limit(1)
+    ).first()
+    booking_assignment = db.execute(
+        select(Booking.id).where(
+            Booking.school_id == ctx.school_id,
+            Booking.student_id == student_id,
+            Booking.instructor_id == instructor.id,
+        ).limit(1)
+    ).first()
+    if enrollment_assignment is None and booking_assignment is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Instructors may only access students assigned to them.",
+        )
+    return instructor
 
 
 @router.post(
@@ -42,15 +77,58 @@ def create_progress_entry(
     ctx: Annotated[SchoolContext, Depends(require_instructor)],
     db: Annotated[Session, Depends(get_db)],
 ) -> LessonProgressRead:
-    if not db.execute(
-        select(Student.id).where(Student.id == payload.student_id, Student.school_id == ctx.school_id)
-    ).first():
+    student_exists = db.execute(
+        select(Student.id).where(
+            Student.id == payload.student_id,
+            Student.school_id == ctx.school_id,
+        )
+    ).first()
+    if student_exists is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Student not found.")
 
     instructor_id = payload.instructor_id
-    if ctx.role == UserRole.INSTRUCTOR and instructor_id is None:
-        inst = get_current_instructor_record(ctx, db)
-        instructor_id = inst.id if inst else None
+    if ctx.role == UserRole.INSTRUCTOR:
+        instructor = _require_assigned_student(ctx, db, payload.student_id)
+        if instructor_id is not None and instructor_id != instructor.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Instructors may only record their own evaluations.")
+        instructor_id = instructor.id
+    elif instructor_id is not None and db.execute(
+        select(Instructor.id).where(
+            Instructor.id == instructor_id,
+            Instructor.school_id == ctx.school_id,
+        )
+    ).first() is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instructor not found.")
+
+    if payload.enrollment_id is not None:
+        enrollment = db.execute(
+            select(Enrollment).where(
+            Enrollment.id == payload.enrollment_id,
+            Enrollment.school_id == ctx.school_id,
+            Enrollment.student_id == payload.student_id,
+            )
+        ).scalar_one_or_none()
+        if enrollment is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Enrollment not found for this student.")
+        if (
+            ctx.role == UserRole.INSTRUCTOR
+            and enrollment.assigned_instructor_id is not None
+            and enrollment.assigned_instructor_id != instructor_id
+        ):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="This enrollment is assigned to another instructor.")
+
+    if payload.booking_id is not None:
+        booking = db.execute(
+            select(Booking).where(
+                Booking.id == payload.booking_id,
+                Booking.school_id == ctx.school_id,
+                Booking.student_id == payload.student_id,
+            )
+        ).scalar_one_or_none()
+        if booking is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found for this student.")
+        if ctx.role == UserRole.INSTRUCTOR and booking.instructor_id != instructor_id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Instructors may only evaluate their own lessons.")
 
     entry = LessonProgress(
         school_id=ctx.school_id,
@@ -93,6 +171,8 @@ def get_student_progress_summary(
         own_student = get_current_student_record(ctx, db)
         if own_student is None or own_student.id != student_id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+    elif ctx.role == UserRole.INSTRUCTOR:
+        _require_assigned_student(ctx, db, student_id)
 
     prog_filters = [
         LessonProgress.school_id == ctx.school_id,
@@ -163,6 +243,13 @@ def update_progress_entry(
     ).scalar_one_or_none()
     if entry is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Progress entry not found.")
+    if ctx.role == UserRole.INSTRUCTOR:
+        instructor = _require_assigned_student(ctx, db, entry.student_id)
+        if entry.instructor_id != instructor.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Instructors may only update their own evaluations.",
+            )
 
     updates = payload.model_dump(exclude_unset=True)
     for field, value in updates.items():

@@ -3,17 +3,21 @@
 from __future__ import annotations
 
 import logging
+import time as _time
 from collections.abc import Generator
 from typing import Any
 
 from sqlalchemy import Engine, create_engine, event, text
-from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
+from sqlalchemy.exc import DisconnectionError, IntegrityError, OperationalError, SQLAlchemyError
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.core.config import Settings, get_settings
 
 logger = logging.getLogger(__name__)
+# Avoid burning a ~250ms cross-region `SELECT 1` ping on hot pooled connections;
+# only ping connections that have been idle longer than this threshold.
+_IDLE_PING_SECONDS = 30.0
 
 
 def build_engine(app_settings: Settings | None = None) -> Engine:
@@ -33,7 +37,9 @@ def build_engine(app_settings: Settings | None = None) -> Engine:
     engine_kwargs: dict[str, Any] = {
         "echo": cfg.DB_ECHO,
         "future": True,
-        "pool_pre_ping": True,
+        # Replaced with idle-aware checkout ping below for Postgres so hot
+        # connections skip redundant cross-region `SELECT 1` round-trips.
+        "pool_pre_ping": False,
     }
 
     if url.startswith("sqlite"):
@@ -68,6 +74,23 @@ def build_engine(app_settings: Settings | None = None) -> Engine:
             cursor = dbapi_connection.cursor()
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.close()
+    else:
+        @event.listens_for(eng, "checkin")
+        def _stamp_checkin(_dbapi_connection: Any, connection_record: Any) -> None:
+            connection_record.info["last_checkin_ts"] = _time.monotonic()
+
+        @event.listens_for(eng, "checkout")
+        def _idle_aware_ping(dbapi_connection: Any, connection_record: Any, _proxy: Any) -> None:
+            last_ts = connection_record.info.get("last_checkin_ts")
+            if last_ts is None or (_time.monotonic() - last_ts) < _IDLE_PING_SECONDS:
+                return
+            try:
+                cursor = dbapi_connection.cursor()
+                cursor.execute("SELECT 1")
+                cursor.close()
+            except Exception as exc:  # pragma: no cover - stale socket recycle
+                logger.warning("Stale PostgreSQL connection detected after idle; recycling: %s", exc)
+                raise DisconnectionError() from exc
 
     return eng
 

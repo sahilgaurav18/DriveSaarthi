@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import uuid
+
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.base import UserRole
+from app.models.school import School, SchoolMember
+from app.models.user import User
 from tests.conftest import create_user_and_membership
 
 
@@ -38,6 +43,28 @@ def test_student_lifecycle_enrollment_enrichment_and_isolation(
         json={"name": "Car Learner", "code": "CAR-1", "total_lessons": 20, "base_fee": "7500.00"},
         headers=owner_a,
     ).json()
+    unverified_link = client.post(
+        "/api/v1/students",
+        json={
+            "user_id": str(uuid.uuid4()),
+            "full_name": "Unverified Link",
+            "phone": "9822009998",
+            "email": "unverified@stda.in",
+        },
+        headers=owner_a,
+    )
+    assert unverified_link.status_code == 422
+    unapproved_status = client.post(
+        "/api/v1/students",
+        json={
+            "full_name": "Premature Active",
+            "phone": "9822009997",
+            "status": "active",
+        },
+        headers=owner_a,
+    )
+    assert unapproved_status.status_code == 422
+
     inst_a = client.post(
         "/api/v1/instructors",
         json={"full_name": "Inst A", "phone": "9822000101"},
@@ -79,6 +106,7 @@ def test_student_lifecycle_enrollment_enrichment_and_isolation(
         headers=owner_a,
     )
     assert enr.status_code == 201, enr.text
+    assert enr.json()["status"] == "paused"
     enrollment_id = enr.json()["id"]
 
     # 4. GET /students returns enriched course + instructor + fee + lessons
@@ -116,4 +144,54 @@ def test_student_lifecycle_enrollment_enrichment_and_isolation(
     # 8. Delete student with linked invoice returns 409 Conflict
     del_res = client.delete(f"/api/v1/students/{student_id}", headers=owner_a)
     assert del_res.status_code == 409
+
+
+def test_staff_must_approve_registered_user_admission_link(
+    client: TestClient,
+    db_session: Session,
+    token_factory,
+) -> None:
+    _, school_id, owner_headers = _setup_school(client, db_session, token_factory, "link")
+    student = client.post(
+        "/api/v1/students",
+        json={"full_name": "Aditi Mehta", "phone": "9811002200", "email": "aditi@registered.in"},
+        headers=owner_headers,
+    )
+    assert student.status_code == 201
+    student_id = student.json()["id"]
+
+    registered = User(
+        auth_user_id=uuid.uuid4(),
+        email="aditi@registered.in",
+        full_name="Aditi Mehta",
+        phone="9811002200",
+        is_active=True,
+        is_super_admin=False,
+    )
+    db_session.add(registered)
+    db_session.commit()
+
+    linked = client.post(
+        f"/api/v1/students/{student_id}/link-registration",
+        json={"email": "aditi@registered.in"},
+        headers=owner_headers,
+    )
+    assert linked.status_code == 200, linked.text
+    assert linked.json()["user_id"] is not None
+
+    duplicate = client.post(
+        f"/api/v1/students/{student_id}/link-registration",
+        json={"email": "aditi@registered.in"},
+        headers=owner_headers,
+    )
+    assert duplicate.status_code == 409
+
+    member = db_session.execute(
+        select(SchoolMember).where(
+            SchoolMember.school_id == uuid.UUID(school_id),
+            SchoolMember.user_id == registered.id,
+            SchoolMember.role == UserRole.STUDENT.value,
+        )
+    ).scalar_one_or_none()
+    assert member is not None
 

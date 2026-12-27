@@ -20,6 +20,8 @@ from app.schemas.enquiry import (
     PublicEnquiryResponse,
     PublicSchoolOption,
 )
+from app.schemas.student_portal import PublicCourseOption
+from app.services.enquiry_routing import answer_from_school_data, sensitive_request_reason
 
 router = APIRouter(prefix="/public", tags=["Public"])
 
@@ -43,6 +45,58 @@ def list_public_schools(
     return [
         PublicSchoolOption(id=r.id, name=r.name, slug=r.slug, city=r.city)
         for r in rows
+    ]
+
+
+@router.get(
+    "/schools/{school_id}/courses",
+    response_model=list[PublicCourseOption],
+    summary="List active courses offered by a driving school (read-only public catalog)",
+)
+def list_public_school_courses(
+    school_id: str,
+    db: Annotated[Session, Depends(get_db)],
+) -> list[PublicCourseOption]:
+    import uuid as _uuid
+
+    try:
+        parsed_school_id = _uuid.UUID(school_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Driving school not found.",
+        ) from exc
+
+    school_exists = db.execute(
+        select(School.id).where(School.id == parsed_school_id, School.is_active.is_(True))
+    ).first()
+    if school_exists is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Driving school not found.",
+        )
+
+    rows = db.execute(
+        select(Course)
+        .where(Course.school_id == parsed_school_id, Course.is_active.is_(True))
+        .order_by(Course.base_fee.asc(), Course.name.asc())
+    ).scalars().all()
+    return [
+        PublicCourseOption(
+            id=c.id,
+            school_id=c.school_id,
+            name=c.name,
+            code=c.code,
+            description=c.description,
+            vehicle_category=c.vehicle_category,
+            duration_days=c.duration_days,
+            total_lessons=c.total_lessons,
+            lesson_duration_minutes=c.lesson_duration_minutes,
+            base_fee=c.base_fee,
+            includes_licence_assistance=c.includes_licence_assistance,
+            syllabus=c.syllabus,
+        )
+        for c in rows
     ]
 
 
@@ -113,6 +167,7 @@ def submit_public_enquiry(
 
     enquiry = Enquiry(
         school_id=school.id,
+        subject=course_label or None,
         full_name=payload.full_name.strip(),
         phone=digits,
         email=str(payload.email).lower() if payload.email else None,
@@ -132,8 +187,40 @@ def submit_public_enquiry(
             author_user_id=None,
             note=note_summary,
             follow_up_date=date.today(),
+            is_internal=False,
         )
     )
+    response_message = "Thank you! Your enquiry has been received and saved."
+    approval_reason = sensitive_request_reason(course_label, clean_notes)
+    if approval_reason:
+        enquiry.owner_approval_status = "pending"
+        enquiry.owner_approval_reason = approval_reason
+        db.add(
+            EnquiryNote(
+                school_id=school.id,
+                enquiry_id=enquiry.id,
+                note=approval_reason,
+                is_internal=True,
+            )
+        )
+    else:
+        answer = answer_from_school_data(
+            db,
+            school_id=school.id,
+            course_id=matched_course_id,
+            question=f"{course_label}\n{clean_notes}",
+        )
+        if answer:
+            enquiry.status = "contacted"
+            response_message = answer
+            db.add(
+                EnquiryNote(
+                    school_id=school.id,
+                    enquiry_id=enquiry.id,
+                    note=answer,
+                    is_internal=False,
+                )
+            )
     db.commit()
     db.refresh(enquiry)
 
@@ -143,5 +230,5 @@ def submit_public_enquiry(
         school_id=school.id,
         school_name=school.name,
         reference=ref,
-        message="Thank you! Your enquiry has been received and saved.",
+        message=response_message,
     )

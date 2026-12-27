@@ -13,6 +13,7 @@ from app.schemas.common import TimestampedRead
 
 
 class InstructorCreate(BaseModel):
+    assigned_vehicle_id: UUID | None = None
     user_id: UUID | None = None
     employee_code: str | None = Field(default=None, min_length=2, max_length=50)
     full_name: str = Field(min_length=2, max_length=200)
@@ -33,6 +34,7 @@ class InstructorCreate(BaseModel):
 
 
 class InstructorUpdate(BaseModel):
+    assigned_vehicle_id: UUID | None = None
     user_id: UUID | None = None
     employee_code: str | None = Field(default=None, min_length=2, max_length=50)
     full_name: str | None = Field(default=None, min_length=2, max_length=200)

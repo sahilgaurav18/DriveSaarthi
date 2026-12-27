@@ -13,6 +13,7 @@ from app.schemas.common import TimestampedRead
 
 class VehicleCreate(BaseModel):
     registration_number: str = Field(min_length=3, max_length=40)
+    assigned_instructor_id: UUID | None = None
     make: str = Field(min_length=1, max_length=80)
     model: str = Field(min_length=1, max_length=80)
     year: int | None = Field(default=None, ge=1980, le=2100)
@@ -34,6 +35,7 @@ class VehicleCreate(BaseModel):
 
 class VehicleUpdate(BaseModel):
     registration_number: str | None = Field(default=None, min_length=3, max_length=40)
+    assigned_instructor_id: UUID | None = None
     make: str | None = Field(default=None, min_length=1, max_length=80)
     model: str | None = Field(default=None, min_length=1, max_length=80)
     year: int | None = Field(default=None, ge=1980, le=2100)
@@ -56,6 +58,7 @@ class VehicleUpdate(BaseModel):
 class VehicleRead(TimestampedRead):
     school_id: UUID
     registration_number: str
+    assigned_instructor_id: UUID | None = None
     make: str
     model: str
     year: int | None = None

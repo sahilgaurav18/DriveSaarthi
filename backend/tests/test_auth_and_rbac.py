@@ -9,8 +9,10 @@ import jwt
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
-from app.models.base import UserRole
+from app.models.base import StudentStatus, UserRole
 from app.models.school import School
+from app.models.student import Student
+from app.models.user import User
 from tests.conftest import create_user_and_membership
 
 
@@ -59,6 +61,123 @@ def test_register_login_me_and_logout_flow(client: TestClient) -> None:
 
     logout = client.post("/api/v1/auth/logout", headers=headers)
     assert logout.status_code == 200
+
+
+def test_student_signup_links_only_verified_email_to_one_approved_admission(
+    client: TestClient,
+    db_session: Session,
+    token_factory,
+) -> None:
+    school = School(name="Student Portal School", slug="student-portal-school")
+    db_session.add(school)
+    db_session.commit()
+    owner, _ = create_user_and_membership(
+        db_session,
+        email="owner@student-portal.in",
+        full_name="School Owner",
+        school=school,
+    )
+    owner_headers = {
+        "Authorization": f"Bearer {token_factory(owner.auth_user_id)}",
+        "X-School-Id": str(school.id),
+    }
+    student_record = Student(
+        school_id=school.id,
+        admission_number="ST-001",
+        full_name="Aarohi Shah",
+        email="aarohi@student-portal.in",
+        phone="9876543210",
+        status=StudentStatus.ACTIVE.value,
+    )
+    db_session.add(student_record)
+    db_session.commit()
+
+    signup = client.post(
+        "/api/v1/auth/register-student",
+        json={
+            "full_name": "Aarohi Shah",
+            "email": "aarohi@student-portal.in",
+            "phone": "9876543210",
+            "password": "StudentPassword123",
+            "terms_accepted": True,
+        },
+    )
+    assert signup.status_code == 201, signup.text
+    assert signup.json()["memberships"] == []
+    assert signup.json()["access_token"] is None
+    assert signup.json()["email_confirmation_required"] is True
+    db_session.refresh(student_record)
+    assert student_record.user_id is None
+
+    unverified = client.post(
+        "/api/v1/auth/login",
+        json={"email": "aarohi@student-portal.in", "password": "UnverifiedPass!"},
+    )
+    assert unverified.status_code == 403
+    db_session.refresh(student_record)
+    assert student_record.user_id is None
+
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "aarohi@student-portal.in", "password": "StudentPassword123"},
+    )
+    assert login.status_code == 200, login.text
+    assert [membership["role"] for membership in login.json()["memberships"]] == ["student"]
+    assert login.json()["memberships"][0]["school_id"] == str(school.id)
+
+    db_session.refresh(student_record)
+    assert str(student_record.user_id) == login.json()["user"]["id"]
+    assert client.get(
+        "/api/v1/students/me",
+        headers={
+            "Authorization": f"Bearer {login.json()['access_token']}",
+            "X-School-Id": str(school.id),
+        },
+    ).json()["id"] == str(student_record.id)
+    assert client.get("/api/v1/students", headers=owner_headers).json()["total"] == 1
+
+
+def test_pending_student_can_review_admission_without_portal_services(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    school = School(name="Pending Student School", slug="pending-student-school")
+    db_session.add(school)
+    db_session.commit()
+    student_record = Student(
+        school_id=school.id,
+        admission_number="ST-PENDING",
+        full_name="Pending Student",
+        email="pending@student-portal.in",
+        phone="9876543211",
+        status=StudentStatus.INQUIRY.value,
+        admission_status="admission_processing",
+    )
+    db_session.add(student_record)
+    db_session.commit()
+    user = User(
+        auth_user_id=uuid.uuid5(uuid.NAMESPACE_DNS, "pending@student-portal.in"),
+        email="pending@student-portal.in",
+        full_name="Pending Student",
+        phone="9876543211",
+        registration_role=UserRole.STUDENT.value,
+    )
+    db_session.add(user)
+    db_session.commit()
+
+    login = client.post(
+        "/api/v1/auth/login",
+        json={"email": "pending@student-portal.in", "password": "StudentPassword123"},
+    )
+    assert login.status_code == 200, login.text
+    assert login.json()["memberships"][0]["is_active"] is False
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+    assert client.get("/api/v1/students/me", headers=headers).status_code == 403
+    admissions = client.get("/api/v1/students/my-admissions", headers=headers)
+    assert admissions.status_code == 200
+    assert admissions.json()[0]["admission_status"] == "admission_processing"
+    db_session.refresh(student_record)
+    assert student_record.user_id is not None
 
 
 def test_jwt_validation_rejects_invalid_tokens(

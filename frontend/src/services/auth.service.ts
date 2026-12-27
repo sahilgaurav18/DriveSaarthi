@@ -122,14 +122,15 @@ function toAuthUser(
   memberships: SchoolMembershipSummary[]
 ): { authUser: AuthUser; activeSchoolId: string | null } {
   const activeMembership = memberships.find((m) => m.is_active) ?? null;
+  const backendRole = activeMembership?.role ?? user.registration_role ?? undefined;
   const authUser: AuthUser = {
     id: user.id,
     fullName: user.full_name,
     email: user.email,
     phone: user.phone ?? "",
     avatarUrl: user.avatar_url ?? null,
-    role: mapBackendRoleToFrontend(activeMembership?.role, user.is_super_admin),
-    backendRole: user.is_super_admin ? "super_admin" : activeMembership?.role,
+    role: mapBackendRoleToFrontend(backendRole, user.is_super_admin),
+    backendRole: user.is_super_admin ? "super_admin" : backendRole,
     hasActiveSchoolMembership: Boolean(activeMembership),
     schoolName: activeMembership?.school_name ?? "",
     isSuperAdmin: user.is_super_admin,
@@ -180,7 +181,13 @@ export function hasActiveSchoolMembership(): boolean {
   return getStoredMemberships().some((m) => m.is_active);
 }
 
+let currentUserCache: { token: string; user: AuthUser; ts: number } | null = null;
+let inFlightCurrentUser: Promise<AuthUser | null> | null = null;
+const CURRENT_USER_CACHE_TTL_MS = 15_000;
+
 export function clearStoredSession(): void {
+  currentUserCache = null;
+  inFlightCurrentUser = null;
   if (typeof window === "undefined") return;
   for (const store of [window.localStorage, window.sessionStorage]) {
     store.removeItem(STORAGE_KEY);
@@ -217,7 +224,10 @@ function toAuthError(err: unknown, fallback: string): AuthServiceError {
 }
 
 /** POST /api/v1/auth/login */
-export async function loginUser(payload: LoginPayload): Promise<AuthResponse> {
+export async function loginUser(
+  payload: LoginPayload,
+  expectedRole?: UserRole
+): Promise<AuthResponse> {
   try {
     const res = await api.post<BackendAuthTokenResponse>(
       "/auth/login",
@@ -235,6 +245,11 @@ export async function loginUser(payload: LoginPayload): Promise<AuthResponse> {
     }
 
     const { authUser, activeSchoolId } = toAuthUser(res.user, res.memberships);
+    if (expectedRole && authUser.role !== expectedRole) {
+      throw new AuthServiceError(
+        "This account does not have an approved student portal profile."
+      );
+    }
     const rememberMe = payload.rememberMe ?? true;
 
     clearStoredSession();
@@ -253,6 +268,36 @@ export async function loginUser(payload: LoginPayload): Promise<AuthResponse> {
     };
   } catch (err) {
     throw toAuthError(err, "Unable to sign in right now. Please try again.");
+  }
+}
+
+/** POST /api/v1/auth/register-student (no school membership until staff approval) */
+export async function registerStudent(payload: {
+  fullName: string;
+  email: string;
+  phone: string;
+  password: string;
+  termsAccepted: boolean;
+}): Promise<{ message: string; emailConfirmationRequired: boolean }> {
+  try {
+    await api.post<BackendAuthTokenResponse>(
+      "/auth/register-student",
+      {
+        full_name: payload.fullName.trim(),
+        email: payload.email.trim().toLowerCase(),
+        phone: payload.phone.trim(),
+        password: payload.password,
+        terms_accepted: payload.termsAccepted,
+      },
+      { skipAuth: true, skipSchoolHeader: true }
+    );
+    return {
+      message:
+        "Account created. Check your email to verify it. An existing admission can link after verification; student services open after school approval.",
+      emailConfirmationRequired: true,
+    };
+  } catch (err) {
+    throw toAuthError(err, "Unable to create the student account. Please try again.");
   }
 }
 
@@ -306,31 +351,55 @@ export async function registerSchoolOwner(
   }
 }
 
-/** GET /api/v1/auth/me */
-export async function fetchCurrentUser(): Promise<AuthUser | null> {
+/** GET /api/v1/auth/me (deduped + short 15s TTL cache to avoid repeated round-trips on navigation) */
+export async function fetchCurrentUser(force = false): Promise<AuthUser | null> {
   const token = getAccessToken();
-  if (!token) return null;
-
-  try {
-    const me = await api.get<BackendCurrentUserResponse>("/auth/me");
-    const { authUser, activeSchoolId } = toAuthUser(me.user, me.memberships);
-    if (activeSchoolId) {
-      setActiveSchoolId(activeSchoolId);
-    } else {
-      clearActiveSchoolId();
-    }
-    const rememberMe =
-      typeof window !== "undefined" &&
-      Boolean(window.localStorage.getItem(STORAGE_KEY));
-    persistSession(authUser, me.memberships, rememberMe);
-    return authUser;
-  } catch (err) {
-    if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-      clearStoredSession();
-      return null;
-    }
-    throw toAuthError(err, "Failed to verify active session.");
+  if (!token) {
+    currentUserCache = null;
+    return null;
   }
+
+  if (
+    !force &&
+    currentUserCache &&
+    currentUserCache.token === token &&
+    Date.now() - currentUserCache.ts < CURRENT_USER_CACHE_TTL_MS
+  ) {
+    return currentUserCache.user;
+  }
+
+  if (!force && inFlightCurrentUser) {
+    return inFlightCurrentUser;
+  }
+
+  const promise = (async () => {
+    try {
+      const me = await api.get<BackendCurrentUserResponse>("/auth/me");
+      const { authUser, activeSchoolId } = toAuthUser(me.user, me.memberships);
+      if (activeSchoolId) {
+        setActiveSchoolId(activeSchoolId);
+      } else {
+        clearActiveSchoolId();
+      }
+      const rememberMe =
+        typeof window !== "undefined" &&
+        Boolean(window.localStorage.getItem(STORAGE_KEY));
+      persistSession(authUser, me.memberships, rememberMe);
+      currentUserCache = { token, user: authUser, ts: Date.now() };
+      return authUser;
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
+        clearStoredSession();
+        return null;
+      }
+      throw toAuthError(err, "Failed to verify active session.");
+    } finally {
+      inFlightCurrentUser = null;
+    }
+  })();
+
+  inFlightCurrentUser = promise;
+  return promise;
 }
 
 /** PATCH /api/v1/auth/me (refreshes local session immediately after saving) */
@@ -342,7 +411,7 @@ export async function updateCurrentUserProfile(payload: {
   try {
     const updated = await api.patch<BackendUserRead>("/auth/me", payload);
     try {
-      await fetchCurrentUser();
+      await fetchCurrentUser(true);
     } catch {
       // Best-effort session refresh; keep server update success.
     }
@@ -401,6 +470,25 @@ export async function logoutUser(): Promise<void> {
 }
 
 /** POST /api/v1/auth/forgot-password (Supabase Auth recovery email) */
+export async function resendEmailVerification(
+  email: string
+): Promise<{ message: string }> {
+  try {
+    const redirectTo =
+      typeof window !== "undefined"
+        ? `${window.location.origin}/auth/login`
+        : undefined;
+    const res = await api.post<MessageResponse>(
+      "/auth/resend-verification",
+      { email: email.trim().toLowerCase(), redirect_to: redirectTo },
+      { skipAuth: true, skipSchoolHeader: true }
+    );
+    return { message: res.message };
+  } catch (err) {
+    throw toAuthError(err, "Unable to resend verification email.");
+  }
+}
+
 export async function requestPasswordReset(
   payload: ForgotPasswordPayload
 ): Promise<{ message: string }> {
@@ -454,22 +542,5 @@ export async function resetPassword(
     return { message: res.message };
   } catch (err) {
     throw toAuthError(err, "Recovery link is invalid or expired. Please request a new reset link.");
-  }
-}
-
-/** POST /api/v1/auth/student-activate (single-use hashed invitation link) */
-export async function activateStudentAccount(payload: {
-  token: string;
-  password: string;
-}): Promise<{ message: string }> {
-  try {
-    const res = await api.post<MessageResponse>(
-      "/auth/student-activate",
-      payload,
-      { skipAuth: true, skipSchoolHeader: true }
-    );
-    return { message: res.message };
-  } catch (err) {
-    throw toAuthError(err, "Invitation link is invalid or expired.");
   }
 }

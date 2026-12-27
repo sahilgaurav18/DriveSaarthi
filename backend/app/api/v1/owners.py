@@ -156,33 +156,59 @@ def get_owner_dashboard(
     now = datetime.now(timezone.utc)
     month_start = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
 
-    total_instructors = db.execute(select(func.count(Instructor.id)).where(Instructor.school_id == sid)).scalar_one()
-    active_instructors = db.execute(select(func.count(Instructor.id)).where(Instructor.school_id == sid, Instructor.is_active.is_(True))).scalar_one()
-    total_students = db.execute(select(func.count(Student.id)).where(Student.school_id == sid)).scalar_one()
-    active_students = db.execute(select(func.count(Student.id)).where(Student.school_id == sid, Student.status == StudentStatus.ACTIVE.value)).scalar_one()
-    total_bookings = db.execute(select(func.count(Booking.id)).where(Booking.school_id == sid)).scalar_one()
-    upcoming_bookings = db.execute(
-        select(func.count(Booking.id)).where(
-            Booking.school_id == sid,
-            Booking.scheduled_start >= now,
-            Booking.status.in_((BookingStatus.SCHEDULED.value, BookingStatus.CONFIRMED.value)),
-        )
-    ).scalar_one()
-    completed_month = db.execute(
-        select(func.count(Booking.id)).where(
-            Booking.school_id == sid,
-            Booking.status == BookingStatus.COMPLETED.value,
-            Booking.scheduled_start >= month_start,
-        )
-    ).scalar_one()
-    total_expenses = _d(
-        db.execute(
-            select(func.coalesce(func.sum(Expense.amount), ZERO)).where(
-                Expense.school_id == sid,
-                Expense.is_archived.is_(False),
+    # Execute all dashboard counts in a single DB round-trip (eliminates 7 extra RTTs).
+    counts = db.execute(
+        select(
+            select(func.count(Instructor.id))
+            .where(Instructor.school_id == sid)
+            .scalar_subquery()
+            .label("total_instructors"),
+            select(func.count(Instructor.id))
+            .where(Instructor.school_id == sid, Instructor.is_active.is_(True))
+            .scalar_subquery()
+            .label("active_instructors"),
+            select(func.count(Student.id))
+            .where(Student.school_id == sid)
+            .scalar_subquery()
+            .label("total_students"),
+            select(func.count(Student.id))
+            .where(Student.school_id == sid, Student.status == StudentStatus.ACTIVE.value)
+            .scalar_subquery()
+            .label("active_students"),
+            select(func.count(Booking.id))
+            .where(Booking.school_id == sid)
+            .scalar_subquery()
+            .label("total_bookings"),
+            select(func.count(Booking.id))
+            .where(
+                Booking.school_id == sid,
+                Booking.scheduled_start >= now,
+                Booking.status.in_((BookingStatus.SCHEDULED.value, BookingStatus.CONFIRMED.value)),
             )
-        ).scalar_one()
-    )
+            .scalar_subquery()
+            .label("upcoming_bookings"),
+            select(func.count(Booking.id))
+            .where(
+                Booking.school_id == sid,
+                Booking.status == BookingStatus.COMPLETED.value,
+                Booking.scheduled_start >= month_start,
+            )
+            .scalar_subquery()
+            .label("completed_month"),
+            select(func.coalesce(func.sum(Expense.amount), ZERO))
+            .where(Expense.school_id == sid, Expense.is_archived.is_(False))
+            .scalar_subquery()
+            .label("total_expenses"),
+        )
+    ).one()
+    total_instructors = counts.total_instructors or 0
+    active_instructors = counts.active_instructors or 0
+    total_students = counts.total_students or 0
+    active_students = counts.active_students or 0
+    total_bookings = counts.total_bookings or 0
+    upcoming_bookings = counts.upcoming_bookings or 0
+    completed_month = counts.completed_month or 0
+    total_expenses = _d(counts.total_expenses)
 
     rev = build_owner_revenue_summary(db, school_id=sid, recent_limit=8)
 

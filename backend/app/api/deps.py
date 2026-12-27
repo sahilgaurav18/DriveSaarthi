@@ -18,7 +18,7 @@ from app.core.security import (
     SupabaseJWTVerifier,
     get_jwt_verifier,
 )
-from app.models.base import UserRole
+from app.models.base import StudentStatus, UserRole
 from app.models.instructor import Instructor
 from app.models.owner import Owner
 from app.models.school import School, SchoolMember
@@ -65,6 +65,30 @@ class SchoolContext:
     @property
     def is_management(self) -> bool:
         return self.role in (UserRole.SUPER_ADMIN, UserRole.SCHOOL_OWNER, UserRole.STAFF)
+
+
+def _build_school_context(
+    db: Session,
+    user: User,
+    school: School,
+    membership: SchoolMember | None,
+) -> SchoolContext:
+    role = UserRole.SUPER_ADMIN if membership is None else UserRole(membership.role)
+    if role == UserRole.STUDENT:
+        student = db.execute(
+            select(Student.id).where(
+                Student.school_id == school.id,
+                Student.user_id == user.id,
+                Student.status == StudentStatus.ACTIVE.value,
+                Student.admission_status == "admitted",
+            )
+        ).scalar_one_or_none()
+        if student is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your student admission is missing, inactive, or pending school approval.",
+            )
+    return SchoolContext(user=user, school=school, membership=membership, role=role)
 
 
 def get_bearer_token(
@@ -160,12 +184,7 @@ def get_current_membership(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Driving school not found.",
             )
-        return SchoolContext(
-            user=current_user,
-            school=school,
-            membership=None,
-            role=UserRole.SUPER_ADMIN,
-        )
+        return _build_school_context(db, current_user, school, None)
 
     memberships_stmt = (
         select(SchoolMember, School)
@@ -190,12 +209,7 @@ def get_current_membership(
                 detail="You do not have active membership in the requested driving school.",
             )
         membership, school = rows[0]
-        return SchoolContext(
-            user=current_user,
-            school=school,
-            membership=membership,
-            role=UserRole(membership.role),
-        )
+        return _build_school_context(db, current_user, school, membership)
 
     if not rows:
         raise HTTPException(
@@ -208,12 +222,7 @@ def get_current_membership(
             detail="Multiple school memberships found. Provide the X-School-Id header.",
         )
     membership, school = rows[0]
-    return SchoolContext(
-        user=current_user,
-        school=school,
-        membership=membership,
-        role=UserRole(membership.role),
-    )
+    return _build_school_context(db, current_user, school, membership)
 
 
 def require_school_owner(

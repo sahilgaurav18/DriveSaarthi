@@ -67,6 +67,9 @@ export const maintenanceService = {
   create: (payload: MaintenanceCreatePayload) =>
     api.post<MaintenanceReadApi>("/maintenance", payload),
 
+  reportIssue: (payload: { vehicle_id: string; description: string }) =>
+    api.post<MaintenanceReadApi>("/maintenance/issues", payload),
+
   update: (recordId: string, payload: Partial<Omit<MaintenanceCreatePayload, "vehicle_id">> & { is_archived?: boolean }) =>
     api.patch<MaintenanceReadApi>(`/maintenance/${recordId}`, payload),
 

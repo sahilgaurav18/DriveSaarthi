@@ -15,9 +15,9 @@ export default function InstructorDashboardPage() {
     () =>
       instructors.find(
         (i) =>
-          i.email.toLowerCase() === (session?.email ?? "").toLowerCase() ||
-          i.name.toLowerCase() === (session?.fullName ?? "").toLowerCase()
-      ) ?? instructors[0],
+          (session?.email && i.email.toLowerCase() === session.email.toLowerCase()) ||
+          (session?.fullName && i.name.toLowerCase() === session.fullName.toLowerCase())
+      ) ?? null,
     [instructors, session]
   );
 

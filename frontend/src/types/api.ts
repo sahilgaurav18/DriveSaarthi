@@ -119,6 +119,7 @@ export interface BackendUserRead {
   full_name: string;
   phone: string | null;
   avatar_url: string | null;
+  registration_role?: BackendUserRole | null;
   is_active: boolean;
   is_super_admin: boolean;
   last_login_at: string | null;
@@ -227,6 +228,7 @@ export interface InstructorReadApi extends TimestampedApiRecord {
 export interface VehicleReadApi extends TimestampedApiRecord {
   school_id: string;
   registration_number: string;
+  assigned_instructor_id: string | null;
   make: string;
   model: string;
   year: number | null;
@@ -269,6 +271,9 @@ export interface StudentReadApi extends TimestampedApiRecord {
   id_proof_document_path: string | null;
   photo_path: string | null;
   admission_date: string;
+  admission_status: string;
+  batch_name: string | null;
+  section: string | null;
   status: BackendStudentStatus;
   notes: string | null;
   // Derived active enrollment summary from enrollments & courses tables
@@ -484,5 +489,199 @@ export interface ExpiringItemApi {
   label: string;
   expiry_date: string;
   days_remaining: number;
+}
+
+// --- Student Portal Unified Overview ---
+export interface PublicCourseOptionApi {
+  id: string;
+  school_id: string;
+  name: string;
+  code: string;
+  description: string | null;
+  vehicle_category: string;
+  duration_days: number;
+  total_lessons: number;
+  lesson_duration_minutes: number;
+  base_fee: string;
+  includes_licence_assistance: boolean;
+  syllabus: Array<Record<string, unknown>> | Record<string, unknown> | null;
+}
+
+export interface StudentSchoolSummaryApi {
+  id: string;
+  name: string;
+  slug: string;
+  city: string | null;
+  address: string | null;
+  phone: string | null;
+  email: string | null;
+  lesson_open_hour: number;
+  lesson_close_hour: number;
+  operating_timezone: string;
+  default_gst_rate: string;
+}
+
+export interface StudentCourseSummaryApi {
+  id: string;
+  name: string;
+  code: string;
+  description: string | null;
+  vehicle_category: string;
+  duration_days: number;
+  total_lessons: number;
+  lesson_duration_minutes: number;
+  base_fee: string;
+  includes_licence_assistance: boolean;
+  syllabus: Array<Record<string, unknown>> | Record<string, unknown> | null;
+  is_active: boolean;
+}
+
+export interface StudentInstructorSummaryApi {
+  id: string;
+  full_name: string;
+  gender: string | null;
+  phone: string | null;
+  email: string | null;
+  specializations: string[] | Record<string, unknown> | null;
+  working_hours: Record<string, unknown> | Array<unknown> | null;
+  is_active: boolean;
+  assigned_course_names: string[];
+  vehicle_label: string | null;
+  next_class_at: string | null;
+}
+
+export type StudentEnrollmentDisplayStatus =
+  | "pending_payment"
+  | "enrollment_pending"
+  | "active"
+  | "in_progress"
+  | "completed"
+  | "cancelled";
+
+export interface StudentEnrollmentOverviewApi {
+  id: string;
+  school_id: string;
+  student_id: string;
+  course_id: string;
+  course: StudentCourseSummaryApi;
+  assigned_instructor_id: string | null;
+  instructor: StudentInstructorSummaryApi | null;
+  enrolled_at: string;
+  start_date: string | null;
+  target_completion_date: string | null;
+  agreed_fee: string;
+  discount_amount: string;
+  completed_lessons: number;
+  lesson_balance_adjusted: number;
+  extra_lessons_charged: number;
+  total_lessons: number;
+  remaining_lessons: number;
+  progress_percent: number;
+  status: BackendEnrollmentStatus;
+  display_status: StudentEnrollmentDisplayStatus;
+  payment_status: "unpaid" | "partially_paid" | "paid" | "waived";
+  invoice_id: string | null;
+  invoice_number: string | null;
+  invoice_total: string;
+  amount_paid: string;
+  balance_due: string;
+  signature_document_path: string | null;
+  signed_at: string | null;
+  next_booking: BookingReadApi | null;
+}
+
+export interface StudentBookingDetailApi extends BookingReadApi {
+  course_name: string | null;
+  instructor_name: string | null;
+  vehicle_label: string | null;
+}
+
+export interface StudentPaymentSummaryApi {
+  total_billed: string;
+  total_paid: string;
+  outstanding_balance: string;
+  overdue_amount: string;
+  pending_invoices_count: number;
+}
+
+export interface StudentActivityItemApi {
+  id: string;
+  category: string;
+  title: string;
+  description: string;
+  timestamp: string;
+  status: string | null;
+}
+
+export interface StudentCertificateItemApi {
+  certificate_code: string;
+  enrollment_id: string;
+  student_id: string;
+  student_name: string;
+  admission_number: string;
+  school_name: string;
+  school_city: string | null;
+  course_id: string;
+  course_name: string;
+  course_code: string;
+  vehicle_category: string;
+  instructor_name: string | null;
+  total_lessons: number;
+  completed_lessons: number;
+  start_date: string | null;
+  completed_on: string | null;
+  average_score: string | null;
+}
+
+export interface StudentOrderResponseApi {
+  enrollment: StudentEnrollmentOverviewApi;
+  invoice: InvoiceReadApi | null;
+  duplicate_prevented: boolean;
+  message: string;
+}
+
+export interface StudentPaymentReceiptApi {
+  payment: PaymentReadApi;
+  invoice: InvoiceReadApi | null;
+  student_name: string;
+  admission_number: string;
+  student_email: string | null;
+  student_phone: string;
+  course_name: string | null;
+  school: StudentSchoolSummaryApi;
+}
+
+export interface StudentDashboardStatsApi {
+  total_enrolled_courses: number;
+  active_courses: number;
+  completed_courses: number;
+  pending_courses: number;
+  upcoming_classes: number;
+  completed_classes: number;
+  missed_classes: number;
+  attendance_rate: number | null;
+  pending_payments_amount: string;
+  overall_learning_progress: number;
+  certificates_earned: number;
+  unread_notifications: number;
+}
+
+export interface StudentPortalOverviewApi {
+  student: StudentReadApi;
+  school: StudentSchoolSummaryApi;
+  stats: StudentDashboardStatsApi;
+  enrollments: StudentEnrollmentOverviewApi[];
+  available_courses: StudentCourseSummaryApi[];
+  instructors: StudentInstructorSummaryApi[];
+  upcoming_bookings: StudentBookingDetailApi[];
+  recent_bookings: StudentBookingDetailApi[];
+  payment_summary: StudentPaymentSummaryApi;
+  invoices: InvoiceReadApi[];
+  payments: PaymentReadApi[];
+  progress: StudentProgressSummaryApi;
+  licences: LicenceApplicationReadApi[];
+  certificates: StudentCertificateItemApi[];
+  notifications: NotificationReadApi[];
+  recent_activities: StudentActivityItemApi[];
 }
 

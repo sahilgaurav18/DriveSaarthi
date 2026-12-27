@@ -143,7 +143,7 @@ interface OwnerStoreValue {
   addInquiry: (input: Omit<InquiryRecord, "id" | "createdAt" | "history">) => InquiryRecord;
   updateInquiry: (id: string, patch: Partial<InquiryRecord>, historyNote?: string) => void;
   deleteInquiry: (id: string) => void;
-  addInquiryNote: (id: string, note: string, status?: InquiryStatus) => void;
+  addInquiryNote: (id: string, note: string, status?: InquiryStatus, isInternal?: boolean) => void;
   convertInquiryToStudent: (id: string) => StudentRecord | null;
 
   // Courses CRUD
@@ -306,6 +306,32 @@ export function OwnerStoreProvider({ children }: { children: React.ReactNode }) 
     setDataSource('mock');
     setHydrated(true);
   }, [refreshFromBackend]);
+
+  useEffect(() => {
+    if (!hydrated || dataSource !== "api" || !getAccessToken()) return;
+
+    let refreshing = false;
+    let lastRefreshAt = 0;
+    const refreshWhenVisible = (force = false) => {
+      if (document.visibilityState !== "visible" || refreshing) return;
+      if (!force && Date.now() - lastRefreshAt < 20_000) return;
+      lastRefreshAt = Date.now();
+      refreshing = true;
+      void refreshFromBackend().finally(() => {
+        refreshing = false;
+      });
+    };
+    const onFocusOrVisible = () => refreshWhenVisible(false);
+    const interval = window.setInterval(() => refreshWhenVisible(true), 60_000);
+    window.addEventListener("focus", onFocusOrVisible);
+    document.addEventListener("visibilitychange", onFocusOrVisible);
+
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener("focus", onFocusOrVisible);
+      document.removeEventListener("visibilitychange", onFocusOrVisible);
+    };
+  }, [dataSource, hydrated, refreshFromBackend]);
 
   // Persist to localStorage only in local preview mode (never overwrite mock store with API rows)
   useEffect(() => {
@@ -612,6 +638,7 @@ export function OwnerStoreProvider({ children }: { children: React.ReactNode }) 
         const statusMap = {
           Active: "active",
           Completed: "completed",
+          "Pending Admission": "inquiry",
           "Pending Docs": "on_hold",
           Inactive: "dropped",
         } as const;
@@ -813,7 +840,7 @@ export function OwnerStoreProvider({ children }: { children: React.ReactNode }) 
   );
 
   const addInquiryNote: OwnerStoreValue["addInquiryNote"] = useCallback(
-    (id, note, status) => {
+    (id, note, status, isInternal = false) => {
       const today = getTodayISO();
       setState((prev) => ({
         ...prev,
@@ -832,20 +859,26 @@ export function OwnerStoreProvider({ children }: { children: React.ReactNode }) 
       }));
       if (dataSource === "api" && isUuid(id)) {
         void enquiryService
-          .addNote(id, { note })
+          .addNote(id, { note, is_internal: isInternal })
           .then(() => {
             if (status) {
               return enquiryService.update(id, { status: mapEnquiryStatusToApi(status) });
             }
           })
-          .then(() => pushToast("success", "Follow-up saved", "Saved to database."))
+          .then(() =>
+            pushToast(
+              "success",
+              isInternal ? "Internal note saved" : "Student reply saved",
+              "Saved to database."
+            )
+          )
           .catch((err) => {
             pushToast("error", "Could not save follow-up", err instanceof Error ? err.message : "Backend request failed.");
             void refreshFromBackend();
           });
         return;
       }
-      pushToast("success", "Follow-up logged", "Note added to inquiry history.");
+      pushToast("success", isInternal ? "Internal note logged" : "Student reply logged", "Note added to inquiry history.");
     },
     [dataSource, refreshFromBackend, pushToast]
   );
@@ -1100,6 +1133,7 @@ export function OwnerStoreProvider({ children }: { children: React.ReactNode }) 
         const tempId = record.id;
         void instructorService
           .create({
+            assigned_vehicle_id: isUuid(input.assignedVehicleId) ? input.assignedVehicleId : null,
             full_name: input.name,
             phone: input.phone,
             email: input.email || undefined,
@@ -1161,6 +1195,9 @@ export function OwnerStoreProvider({ children }: { children: React.ReactNode }) 
         const nextDays = patch.workingDays ?? existing?.workingDays;
         void instructorService
           .update(id, {
+            ...(patch.assignedVehicleId !== undefined
+              ? { assigned_vehicle_id: isUuid(patch.assignedVehicleId) ? patch.assignedVehicleId : null }
+              : {}),
             ...(patch.name !== undefined ? { full_name: patch.name } : {}),
             ...(patch.phone !== undefined ? { phone: patch.phone } : {}),
             ...(patch.email !== undefined ? { email: patch.email || null } : {}),
@@ -1172,7 +1209,10 @@ export function OwnerStoreProvider({ children }: { children: React.ReactNode }) 
               ? { is_active: nextStatus !== "Off Duty" && nextStatus !== "On Leave" }
               : {}),
           })
-          .then(() => pushToast("success", "Instructor updated", "Saved to database."))
+          .then(() => {
+            pushToast("success", "Instructor updated", "Saved to database.");
+            void refreshFromBackend();
+          })
           .catch((err) => {
             pushToast("error", "Could not update instructor", err instanceof Error ? err.message : "Backend request failed.");
             void refreshFromBackend();
@@ -1231,6 +1271,7 @@ export function OwnerStoreProvider({ children }: { children: React.ReactNode }) 
         void vehicleService
           .create({
             registration_number: record.reg,
+            assigned_instructor_id: isUuid(input.assignedInstructorId) ? input.assignedInstructorId : null,
             make,
             model,
             year: input.year || undefined,
@@ -1250,6 +1291,7 @@ export function OwnerStoreProvider({ children }: { children: React.ReactNode }) 
               vehicles: prev.vehicles.map((v) => (v.id === tempId ? mapped : v)),
             }));
             pushToast("success", "Vehicle saved", `${mapped.reg} saved to database.`);
+            void refreshFromBackend();
           })
           .catch((err) => {
             setState((prev) => ({ ...prev, vehicles: prev.vehicles.filter((v) => v.id !== tempId) }));
@@ -1260,7 +1302,7 @@ export function OwnerStoreProvider({ children }: { children: React.ReactNode }) 
       pushToast("success", "Vehicle added", `${record.reg} added to fleet.`);
       return record;
     },
-    [dataSource, addActivity, pushToast]
+    [dataSource, refreshFromBackend, addActivity, pushToast]
   );
 
   const updateVehicle: OwnerStoreValue["updateVehicle"] = useCallback(
@@ -1284,6 +1326,9 @@ export function OwnerStoreProvider({ children }: { children: React.ReactNode }) 
         void vehicleService
           .update(id, {
             ...(patch.reg ? { registration_number: patch.reg.toUpperCase() } : {}),
+            ...(patch.assignedInstructorId !== undefined
+              ? { assigned_instructor_id: isUuid(patch.assignedInstructorId) ? patch.assignedInstructorId : null }
+              : {}),
             ...(split ? { make: split.make, model: split.model } : {}),
             ...(patch.year !== undefined ? { year: patch.year } : {}),
             ...(patch.type !== undefined ? { vehicle_type: patch.type === "Scooter" ? "two_wheeler" : "four_wheeler" } : {}),
@@ -1295,7 +1340,10 @@ export function OwnerStoreProvider({ children }: { children: React.ReactNode }) 
             ...(patch.nextServiceKm !== undefined ? { next_service_due_km: patch.nextServiceKm || null } : {}),
             ...(patch.status !== undefined ? { status: mapVehicleStatusToApi(patch.status) } : {}),
           })
-          .then(() => pushToast("success", "Vehicle updated", "Saved to database."))
+          .then(() => {
+            pushToast("success", "Vehicle updated", "Saved to database.");
+            void refreshFromBackend();
+          })
           .catch((err) => {
             pushToast("error", "Could not update vehicle", err instanceof Error ? err.message : "Backend request failed.");
             void refreshFromBackend();
@@ -2077,6 +2125,18 @@ export function OwnerStoreProvider({ children }: { children: React.ReactNode }) 
 
   const reportVehicleBreakdown: OwnerStoreValue["reportVehicleBreakdown"] = useCallback(
     (vehicleId, description, reportedBy) => {
+      if (dataSource === "api" && isUuid(vehicleId)) {
+        void maintenanceService
+          .reportIssue({ vehicle_id: vehicleId, description })
+          .then(() => {
+            pushToast("success", "Vehicle issue reported", "Saved to the school database.");
+            void refreshFromBackend();
+          })
+          .catch((err) => {
+            pushToast("error", "Could not report vehicle issue", err instanceof Error ? err.message : "Backend request failed.");
+          });
+        return;
+      }
       const today = getTodayISO();
       setState((prev) => {
         const target = prev.vehicles.find((v) => v.id === vehicleId);
@@ -2108,7 +2168,7 @@ export function OwnerStoreProvider({ children }: { children: React.ReactNode }) 
       });
       pushToast("info", "Breakdown reported", "Vehicle moved to Maintenance and Owner alerted.");
     },
-    [addActivity, pushToast]
+    [dataSource, refreshFromBackend, addActivity, pushToast]
   );
 
   const recordTestAttempt: OwnerStoreValue["recordTestAttempt"] = useCallback(

@@ -20,7 +20,18 @@ import { StatusPill } from "../StatusPill";
 const inputCls =
   "mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs text-slate-900 outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100";
 
-const STATUSES: InquiryStatus[] = ["New", "Contacted", "Follow-up", "Converted", "Lost"];
+const STATUSES: InquiryStatus[] = [
+  "New",
+  "Assigned",
+  "In Progress",
+  "Responded",
+  "Closed",
+  "Contacted",
+  "Follow-up",
+  "Admission Interested",
+  "Converted",
+  "Lost",
+];
 
 export function InquiriesModule() {
   const {
@@ -41,7 +52,8 @@ export function InquiriesModule() {
   const [historyId, setHistoryId] = useState<string | null>(null);
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [noteInput, setNoteInput] = useState("");
-  const [noteStatus, setNoteStatus] = useState<InquiryStatus>("Follow-up");
+  const [noteStatus, setNoteStatus] = useState<InquiryStatus>("Responded");
+  const [isInternalNote, setIsInternalNote] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [form, setForm] = useState({
@@ -355,31 +367,55 @@ export function InquiriesModule() {
               onSubmit={(e) => {
                 e.preventDefault();
                 if (!noteInput.trim()) return;
-                addInquiryNote(historyTarget.id, noteInput.trim(), noteStatus);
+                addInquiryNote(
+                  historyTarget.id,
+                  noteInput.trim(),
+                  isInternalNote ? undefined : noteStatus,
+                  isInternalNote,
+                );
                 setNoteInput("");
               }}
               className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-3.5"
             >
-              <label className="text-xs font-semibold text-slate-700">Add Follow-up Note</label>
+              <label className="text-xs font-semibold text-slate-700">
+                {isInternalNote ? "Add Internal Note" : "Reply to Student"}
+              </label>
               <textarea
                 rows={2}
                 value={noteInput}
                 onChange={(e) => setNoteInput(e.target.value)}
-                placeholder="e.g., Called lead, scheduled trial lesson for Saturday morning..."
+                placeholder={
+                  isInternalNote
+                    ? "Staff-only note..."
+                    : "Write a response visible in the Student Portal..."
+                }
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs outline-none focus:border-indigo-500"
               />
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <select
-                  value={noteStatus}
-                  onChange={(e) => setNoteStatus(e.target.value as InquiryStatus)}
-                  className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
-                >
-                  {STATUSES.filter((s) => s !== "Converted").map((s) => (
-                    <option key={s} value={s}>{s}</option>
-                  ))}
-                </select>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="flex items-center gap-1.5 text-xs text-slate-600">
+                    <input
+                      type="checkbox"
+                      checked={isInternalNote}
+                      onChange={(e) => setIsInternalNote(e.target.checked)}
+                    />
+                    Keep internal
+                  </label>
+                  {!isInternalNote && (
+                    <select
+                      value={noteStatus}
+                      onChange={(e) => setNoteStatus(e.target.value as InquiryStatus)}
+                      aria-label="Reply status"
+                      className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs"
+                    >
+                      {STATUSES.filter((s) => s !== "Converted").map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                  )}
+                </div>
                 <button type="submit" className="h-8 cursor-pointer rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-indigo-700">
-                  Log Note
+                  {isInternalNote ? "Save Note" : "Send Reply"}
                 </button>
               </div>
             </form>

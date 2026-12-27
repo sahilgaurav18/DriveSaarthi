@@ -480,6 +480,21 @@ def update_booking(
         student = get_current_student_record(ctx, db)
         if student is None or booking.student_id != student.id:
             raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Access denied.")
+        forbidden_fields = payload.model_fields_set & {
+            "status",
+            "instructor_notes",
+            "instructor_id",
+            "vehicle_id",
+            "cancellation_reason",
+        }
+        if forbidden_fields:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=(
+                    "Students cannot modify booking status, assigned instructor, vehicle, "
+                    "or instructor notes. Use /cancel to cancel or /feedback to submit a rating."
+                ),
+            )
 
     new_instructor_id = payload.instructor_id or booking.instructor_id
     new_vehicle_id = payload.vehicle_id if "vehicle_id" in payload.model_fields_set else booking.vehicle_id

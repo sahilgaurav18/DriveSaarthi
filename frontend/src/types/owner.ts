@@ -1,6 +1,7 @@
 export type OwnerSectionId =
   | "overview"
   | "students"
+  | "admissions"
   | "inquiries"
   | "courses"
   | "instructors"
@@ -14,8 +15,23 @@ export type OwnerSectionId =
   | "reports"
   | "settings";
 
-export type StudentStatus = "Active" | "Completed" | "Pending Docs" | "Inactive";
-export type InquiryStatus = "New" | "Contacted" | "Follow-up" | "Converted" | "Lost";
+export type StudentStatus =
+  | "Active"
+  | "Completed"
+  | "Pending Admission"
+  | "Pending Docs"
+  | "Inactive";
+export type InquiryStatus =
+  | "New"
+  | "Assigned"
+  | "In Progress"
+  | "Responded"
+  | "Closed"
+  | "Contacted"
+  | "Follow-up"
+  | "Admission Interested"
+  | "Converted"
+  | "Lost";
 export type CourseCategory = "Two-Wheeler" | "Car Learner" | "Car + Licence" | "Refresher";
 export type InstructorStatus = "Available" | "On Shift" | "Off Duty" | "On Leave";
 export type VehicleStatus = "Available" | "In Lesson" | "Maintenance";
@@ -71,6 +87,9 @@ export interface StudentRecord {
   course: string;
   enrollmentId?: string;
   admissionNumber?: string;
+  admissionStatus?: string;
+  batchName?: string | null;
+  section?: string | null;
   enrolledDate: string; // YYYY-MM-DD
   totalFee: number;
   lessonsDone: number;

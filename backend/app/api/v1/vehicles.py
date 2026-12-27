@@ -6,7 +6,7 @@ import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -14,17 +14,49 @@ from app.api.deps import (
     PaginationParams,
     SchoolContext,
     build_paginated,
+    get_current_instructor_record,
     get_pagination,
     require_instructor,
     require_school_staff,
 )
 from app.core.database import get_db, handle_integrity_error
-from app.models.base import VehicleCategory, VehicleStatus
+from app.models.base import UserRole, VehicleCategory, VehicleStatus
+from app.models.booking import Booking
+from app.models.instructor import Instructor
 from app.models.vehicle import Vehicle
 from app.schemas.common import MessageResponse, PaginatedResponse
 from app.schemas.vehicle import VehicleCreate, VehicleRead, VehicleUpdate
 
 router = APIRouter(prefix="/vehicles", tags=["Vehicles"])
+
+
+def _assign_vehicle_to_instructor(
+    db: Session,
+    *,
+    school_id: uuid.UUID,
+    vehicle_id: uuid.UUID | None,
+    instructor_id: uuid.UUID | None,
+) -> None:
+    if instructor_id is None:
+        return
+    instructor = db.execute(
+        select(Instructor).where(
+            Instructor.id == instructor_id,
+            Instructor.school_id == school_id,
+            Instructor.is_active.is_(True),
+        )
+    ).scalar_one_or_none()
+    if instructor is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Active instructor not found.")
+    previous_vehicle = db.execute(
+        select(Vehicle).where(
+            Vehicle.school_id == school_id,
+            Vehicle.assigned_instructor_id == instructor_id,
+            Vehicle.id != vehicle_id if vehicle_id is not None else True,
+        )
+    ).scalar_one_or_none()
+    if previous_vehicle is not None:
+        previous_vehicle.assigned_instructor_id = None
 
 
 @router.get(
@@ -40,6 +72,21 @@ def list_vehicles(
     vehicle_type: VehicleCategory | None = Query(default=None),
 ) -> dict:
     filters = [Vehicle.school_id == ctx.school_id]
+    if ctx.role == UserRole.INSTRUCTOR:
+        instructor = get_current_instructor_record(ctx, db)
+        if instructor is None:
+            return build_paginated([], 0, pagination)
+        assigned_vehicle_ids = select(Booking.vehicle_id).where(
+            Booking.school_id == ctx.school_id,
+            Booking.instructor_id == instructor.id,
+            Booking.vehicle_id.is_not(None),
+        )
+        filters.append(
+            or_(
+                Vehicle.assigned_instructor_id == instructor.id,
+                Vehicle.id.in_(assigned_vehicle_ids),
+            )
+        )
     if vehicle_status is not None:
         filters.append(Vehicle.status == vehicle_status.value)
     if vehicle_type is not None:
@@ -80,6 +127,7 @@ def create_vehicle(
         color=payload.color,
         insurance_number=payload.insurance_number,
         insurance_expiry=payload.insurance_expiry,
+        assigned_instructor_id=payload.assigned_instructor_id,
         puc_expiry=payload.puc_expiry,
         fitness_expiry=payload.fitness_expiry,
         last_service_date=payload.last_service_date,
@@ -87,6 +135,12 @@ def create_vehicle(
         next_service_due_km=payload.next_service_due_km,
         status=payload.status.value,
         notes=payload.notes,
+    )
+    _assign_vehicle_to_instructor(
+        db,
+        school_id=ctx.school_id,
+        vehicle_id=None,
+        instructor_id=payload.assigned_instructor_id,
     )
     db.add(vehicle)
     try:
@@ -116,6 +170,19 @@ def get_vehicle(
     ).scalar_one_or_none()
     if vehicle is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vehicle not found.")
+    if ctx.role == UserRole.INSTRUCTOR:
+        instructor = get_current_instructor_record(ctx, db)
+        assigned = instructor is not None and db.execute(
+            select(Booking.id).where(
+                Booking.school_id == ctx.school_id,
+                Booking.instructor_id == instructor.id,
+                Booking.vehicle_id == vehicle.id,
+            ).limit(1)
+        ).first() is not None
+        if not assigned and (
+            instructor is None or vehicle.assigned_instructor_id != instructor.id
+        ):
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vehicle not found.")
     return VehicleRead.model_validate(vehicle)
 
 
@@ -137,6 +204,13 @@ def update_vehicle(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vehicle not found.")
 
     updates = payload.model_dump(exclude_unset=True)
+    if "assigned_instructor_id" in updates:
+        _assign_vehicle_to_instructor(
+            db,
+            school_id=ctx.school_id,
+            vehicle_id=vehicle.id,
+            instructor_id=updates["assigned_instructor_id"],
+        )
     if "registration_number" in updates and updates["registration_number"]:
         updates["registration_number"] = updates["registration_number"].upper()
     for field, value in updates.items():

@@ -15,6 +15,9 @@ export const notificationService = {
     category?: BackendNotificationCategory;
   }) => api.get<PaginatedResponse<NotificationReadApi>>("/notifications", { query: params }),
 
+  listMine: (params?: { page?: number; page_size?: number; status?: BackendNotificationStatus }) =>
+    api.get<PaginatedResponse<NotificationReadApi>>("/notifications/mine", { query: params }),
+
   create: (payload: {
     recipient_user_id?: string | null;
     student_id?: string | null;
@@ -28,5 +31,14 @@ export const notificationService = {
 
   markRead: (notificationId: string) =>
     api.patch<NotificationReadApi>(`/notifications/${notificationId}/read`),
+
+  markAllRead: () =>
+    api.patch<{ updated: number }>("/notifications/read-all", {}),
+
+  markReadMine: (notificationId: string) =>
+    api.patch<NotificationReadApi>(`/notifications/mine/${notificationId}/read`),
+
+  markAllReadMine: () =>
+    api.patch<{ updated: number }>("/notifications/mine/read-all", {}),
 };
 

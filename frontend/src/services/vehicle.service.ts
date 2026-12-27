@@ -10,6 +10,7 @@ import {
 
 export interface VehicleCreatePayload {
   registration_number: string;
+  assigned_instructor_id?: string | null;
   make: string;
   model: string;
   year?: number | null;

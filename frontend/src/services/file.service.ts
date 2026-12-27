@@ -15,11 +15,14 @@ export interface SignedUrlResponse {
 }
 
 export const fileService = {
-  upload: (file: File, folder = "documents") => {
+  upload: (file: File, category = "id_proofs", studentOwned = false) => {
     const formData = new FormData();
     formData.append("file", file);
-    formData.append("folder", folder);
-    return api.post<FileUploadResponse>("/files/upload", formData);
+    formData.append("category", category);
+    return api.post<FileUploadResponse>(
+      studentOwned ? "/files/student-upload" : "/files/upload",
+      formData
+    );
   },
 
   getSignedUrl: (path: string, expiresIn = 300) =>

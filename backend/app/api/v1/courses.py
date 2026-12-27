@@ -14,17 +14,43 @@ from app.api.deps import (
     PaginationParams,
     SchoolContext,
     build_paginated,
+    get_current_instructor_record,
     get_current_membership,
+    get_current_student_record,
     get_pagination,
     require_school_staff,
 )
 from app.core.database import get_db, handle_integrity_error
-from app.models.base import VehicleCategory
+from app.models.base import UserRole, VehicleCategory
+from app.models.booking import Booking
 from app.models.course import Course
+from app.models.student import Enrollment
 from app.schemas.common import MessageResponse, PaginatedResponse
 from app.schemas.course import CourseCreate, CourseRead, CourseUpdate
 
 router = APIRouter(prefix="/courses", tags=["Courses"])
+
+
+def _instructor_assigned_course_ids(
+    db: Session,
+    school_id: uuid.UUID,
+    instructor_id: uuid.UUID,
+) -> set[uuid.UUID]:
+    enrolled_cids = db.execute(
+        select(Enrollment.course_id).where(
+            Enrollment.school_id == school_id,
+            Enrollment.assigned_instructor_id == instructor_id,
+        )
+    ).scalars().all()
+    booked_cids = db.execute(
+        select(Enrollment.course_id)
+        .join(Booking, Booking.enrollment_id == Enrollment.id)
+        .where(
+            Booking.school_id == school_id,
+            Booking.instructor_id == instructor_id,
+        )
+    ).scalars().all()
+    return set(enrolled_cids) | set(booked_cids)
 
 
 @router.get(
@@ -40,7 +66,20 @@ def list_courses(
     vehicle_category: VehicleCategory | None = Query(default=None),
 ) -> dict:
     filters = [Course.school_id == ctx.school_id]
-    if is_active is not None:
+    if ctx.role == UserRole.STUDENT:
+        # Students may only browse published/active courses (never unpublished/archived ones).
+        filters.append(Course.is_active.is_(True))
+    elif ctx.role == UserRole.INSTRUCTOR:
+        instructor = get_current_instructor_record(ctx, db)
+        if instructor is None:
+            return build_paginated([], 0, pagination)
+        assigned_cids = _instructor_assigned_course_ids(db, ctx.school_id, instructor.id)
+        if not assigned_cids:
+            return build_paginated([], 0, pagination)
+        filters.append(Course.id.in_(assigned_cids))
+        if is_active is not None:
+            filters.append(Course.is_active.is_(is_active))
+    elif is_active is not None:
         filters.append(Course.is_active.is_(is_active))
     if vehicle_category is not None:
         filters.append(Course.vehicle_category == vehicle_category.value)
@@ -109,6 +148,24 @@ def get_course(
     ).scalar_one_or_none()
     if course is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found.")
+    if ctx.role == UserRole.STUDENT and not course.is_active:
+        student = get_current_student_record(ctx, db)
+        has_enrollment = student is not None and db.execute(
+            select(Enrollment.id).where(
+                Enrollment.school_id == ctx.school_id,
+                Enrollment.student_id == student.id,
+                Enrollment.course_id == course.id,
+            ).limit(1)
+        ).first() is not None
+        if not has_enrollment:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found.")
+    elif ctx.role == UserRole.INSTRUCTOR:
+        instructor = get_current_instructor_record(ctx, db)
+        if instructor is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found.")
+        assigned_cids = _instructor_assigned_course_ids(db, ctx.school_id, instructor.id)
+        if course.id not in assigned_cids:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Course not found.")
     return CourseRead.model_validate(course)
 
 

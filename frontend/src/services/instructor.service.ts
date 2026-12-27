@@ -3,6 +3,7 @@ import { InstructorReadApi, MessageResponse, PaginatedResponse } from "@/types/a
 
 export interface InstructorCreatePayload {
   user_id?: string | null;
+  assigned_vehicle_id?: string | null;
   employee_code?: string | null;
   full_name: string;
   email?: string | null;

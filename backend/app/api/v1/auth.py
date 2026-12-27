@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -18,13 +18,15 @@ from app.api.deps import (
     get_bearer_token,
     get_current_user,
 )
+from app.core.config import get_settings
 from app.core.database import get_db, handle_integrity_error
 from app.core.rate_limit import (
     auth_recovery_limiter,
     client_ip,
     student_activation_limiter,
 )
-from app.models.base import UserRole, utcnow
+from app.models.base import StudentStatus, UserRole, utcnow
+from app.models.enquiry import Enquiry
 from app.models.invitation import StudentInvitation
 from app.models.owner import Owner
 from app.models.school import School, SchoolMember
@@ -42,6 +44,8 @@ from app.schemas.auth import (
     ResetPasswordRequest,
     SchoolMembershipSummary,
     StudentActivateRequest,
+    StudentInvitationValidateRequest,
+    StudentRegisterRequest,
     UserProfileUpdate,
     UserRead,
 )
@@ -55,6 +59,25 @@ from app.services.supabase_auth import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["Authentication"])
+
+
+def _hash_invitation_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _normalize_invitation_token(token: str) -> str:
+    normalized = token.strip()
+    if len(normalized) < 16 or len(normalized) > 256 or "@" in normalized:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invitation token is invalid.")
+    if re.fullmatch(r"[A-Za-z0-9_-]+", normalized) is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invitation token is invalid.")
+    return normalized
+
+
+def _auth_redirect_for_request(request: Request, path: str) -> str | None:
+    origin = request.headers.get("origin", "").rstrip("/")
+    allowed_origins = {allowed.rstrip("/") for allowed in get_settings().cors_origins}
+    return f"{origin}{path}" if origin and origin in allowed_origins else None
 
 
 def _slugify_school(name: str) -> str:
@@ -90,6 +113,109 @@ def _load_membership_summaries(db: Session, user_id: uuid.UUID) -> list[SchoolMe
         )
         for row in rows
     ]
+
+
+def _link_verified_student_admission(
+    db: Session,
+    user: User,
+    *,
+    email: str,
+    email_verified: bool,
+) -> bool:
+    """Link one approved matching admission after Supabase confirms email ownership."""
+    if not email_verified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email address before linking student records.",
+        )
+    db.query(Enquiry).filter(
+        func.lower(Enquiry.email) == email,
+        Enquiry.user_id.is_(None),
+    ).update({Enquiry.user_id: user.id}, synchronize_session=False)
+
+    statement = select(Student).where(func.lower(Student.email) == email)
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        statement = statement.with_for_update()
+    matches = db.execute(statement).scalars().all()
+    if not matches:
+        return False
+    if len(matches) != 1:
+        return False
+
+    student = matches[0]
+    if student.user_id not in (None, user.id):
+        return False
+    school = db.get(School, student.school_id)
+    if school is None or not school.is_active:
+        return False
+
+    member = db.execute(
+        select(SchoolMember).where(
+            SchoolMember.school_id == student.school_id,
+            SchoolMember.user_id == user.id,
+        )
+    ).scalar_one_or_none()
+    if member is not None and member.role != UserRole.STUDENT.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account is registered for another school role.",
+        )
+    student.user_id = user.id
+    user.registration_role = UserRole.STUDENT.value
+    if member is None:
+        db.add(
+            SchoolMember(
+                school_id=student.school_id,
+                user_id=user.id,
+                role=UserRole.STUDENT.value,
+                is_active=(
+                    student.status == StudentStatus.ACTIVE.value
+                    and student.admission_status == "admitted"
+                ),
+            )
+        )
+    else:
+        member.is_active = (
+            student.status == StudentStatus.ACTIVE.value
+            and student.admission_status == "admitted"
+        )
+    db.flush()
+    return True
+
+
+def _validate_student_memberships(
+    db: Session,
+    user: User,
+    memberships: list[SchoolMembershipSummary],
+) -> None:
+    for membership in memberships:
+        if membership.role != UserRole.STUDENT:
+            continue
+        student = db.execute(
+            select(Student).where(
+                Student.school_id == membership.school_id,
+                Student.user_id == user.id,
+            )
+        ).scalar_one_or_none()
+        if student is None:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your student admission is missing, inactive, or pending school approval.",
+            )
+        admission_approved = (
+            student.status == StudentStatus.ACTIVE.value
+            and student.admission_status == "admitted"
+        )
+        if membership.is_active and not admission_approved:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your student enrollment is pending school approval.",
+            )
+        if not admission_approved and user.registration_role != UserRole.STUDENT.value:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Your student enrollment is pending school approval.",
+            )
 
 
 @router.post(
@@ -171,6 +297,75 @@ async def register(
         user=UserRead.model_validate(user),
         memberships=[],
         email_confirmation_required=access_token is None,
+    )
+
+
+@router.post(
+    "/register-student",
+    response_model=AuthTokenResponse,
+    status_code=status.HTTP_201_CREATED,
+    summary="Register a student without automatically assigning a school",
+)
+async def register_student(
+    payload: StudentRegisterRequest,
+    request: Request,
+    db: Annotated[Session, Depends(get_db)],
+    auth_service: Annotated[SupabaseAuthService, Depends(get_supabase_auth_service)],
+) -> AuthTokenResponse:
+    if not payload.terms_accepted:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Terms and conditions must be accepted.")
+    email = str(payload.email).strip().lower()
+    if db.execute(select(User).where(User.email == email)).scalar_one_or_none() is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="An account with this email already exists.")
+    verification_redirect = _auth_redirect_for_request(request, "/student/login")
+    try:
+        supa_resp = await auth_service.sign_up(
+            email=email,
+            password=payload.password,
+            full_name=payload.full_name.strip(),
+            phone=payload.phone,
+            redirect_to=verification_redirect,
+        )
+    except SupabaseAuthError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+    user_data = supa_resp.get("user") if isinstance(supa_resp.get("user"), dict) else supa_resp
+    raw_sub = user_data.get("id")
+    if not raw_sub:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Supabase Auth did not return a user identifier.")
+    try:
+        auth_uid = uuid.UUID(str(raw_sub))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail="Supabase Auth returned an invalid user identifier.") from exc
+    identities = user_data.get("identities")
+    if isinstance(identities, list) and not identities:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists. Please sign in instead.",
+        )
+    user = User(
+        auth_user_id=auth_uid,
+        email=email,
+        full_name=payload.full_name.strip(),
+        phone=payload.phone,
+        registration_role=UserRole.STUDENT.value,
+        is_active=True,
+        is_super_admin=False,
+    )
+    db.add(user)
+    try:
+        db.commit()
+        db.refresh(user)
+    except IntegrityError as exc:
+        db.rollback()
+        await _cleanup_orphan_auth_user(auth_service, str(auth_uid))
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=handle_integrity_error(exc)) from exc
+    return AuthTokenResponse(
+        access_token=None,
+        refresh_token=None,
+        expires_in=None,
+        user=UserRead.model_validate(user),
+        memberships=[],
+        email_confirmation_required=True,
     )
 
 
@@ -362,12 +557,38 @@ async def forgot_password(
     try:
         await auth_service.recover_password(
             email=str(payload.email).strip().lower(),
-            redirect_to=payload.redirect_to,
+            redirect_to=_auth_redirect_for_request(request, "/auth/reset-password"),
         )
     except SupabaseAuthError as exc:
         if exc.status_code == 503:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
         logger.info("Password recovery request returned status %s", exc.status_code)
+    return generic
+
+
+@router.post(
+    "/resend-verification",
+    response_model=MessageResponse,
+    summary="Resend a Supabase email verification message",
+)
+async def resend_verification(
+    payload: ForgotPasswordRequest,
+    request: Request,
+    auth_service: Annotated[SupabaseAuthService, Depends(get_supabase_auth_service)],
+) -> MessageResponse:
+    auth_recovery_limiter.check(f"ev:{client_ip(request)}")
+    generic = MessageResponse(
+        message="If an account exists and needs verification, a verification email has been sent."
+    )
+    try:
+        await auth_service.resend_verification(
+            email=str(payload.email).strip().lower(),
+            redirect_to=_auth_redirect_for_request(request, "/student/login"),
+        )
+    except SupabaseAuthError as exc:
+        if exc.status_code == 503:
+            raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
+        logger.info("Email verification resend returned status %s", exc.status_code)
     return generic
 
 
@@ -398,6 +619,12 @@ async def login(
         )
     auth_uid = uuid.UUID(str(raw_sub))
     email = (user_data.get("email") or str(payload.email)).lower()
+    email_confirmed_at = user_data.get("email_confirmed_at")
+    if email_confirmed_at is False or email_confirmed_at == "false":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email address before signing in.",
+        )
 
     user = db.execute(select(User).where(User.auth_user_id == auth_uid)).scalar_one_or_none()
     if user is None:
@@ -413,6 +640,7 @@ async def login(
             is_super_admin=False,
         )
         db.add(user)
+        db.flush()
 
     if not user.is_active:
         raise HTTPException(
@@ -420,12 +648,37 @@ async def login(
             detail="User account is inactive.",
         )
 
+    existing_memberships = _load_membership_summaries(db, user.id) if user.id is not None else []
+    email_verified = bool(email_confirmed_at or user_data.get("confirmed_at"))
+    if not existing_memberships and user.registration_role == UserRole.STUDENT.value:
+        if not email_verified:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Please verify your email address before signing in.",
+            )
+        _link_verified_student_admission(
+            db,
+            user,
+            email=email,
+            email_verified=email_verified,
+        )
+
     memberships = _load_membership_summaries(db, user.id) if user.id is not None else []
+    _validate_student_memberships(db, user, memberships)
     user.last_login_at = utcnow()
     db.commit()
     db.refresh(user)
     if not memberships:
         memberships = _load_membership_summaries(db, user.id)
+    if (
+        not any(membership.is_active for membership in memberships)
+        and not user.is_super_admin
+        and user.registration_role != UserRole.STUDENT.value
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account is pending school enrollment approval or portal access has been disabled.",
+        )
 
     return AuthTokenResponse(
         access_token=supa_resp.get("access_token"),
@@ -467,12 +720,14 @@ async def refresh_token(
             detail="Account not found or inactive.",
         )
 
+    memberships = _load_membership_summaries(db, user.id)
+    _validate_student_memberships(db, user, memberships)
     return AuthTokenResponse(
         access_token=supa_resp.get("access_token"),
         refresh_token=supa_resp.get("refresh_token"),
         expires_in=supa_resp.get("expires_in"),
         user=UserRead.model_validate(user),
-        memberships=_load_membership_summaries(db, user.id),
+        memberships=memberships,
     )
 
 
@@ -502,9 +757,11 @@ def get_me(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> CurrentUserResponse:
+    memberships = _load_membership_summaries(db, current_user.id)
+    _validate_student_memberships(db, current_user, memberships)
     return CurrentUserResponse(
         user=UserRead.model_validate(current_user),
-        memberships=_load_membership_summaries(db, current_user.id),
+        memberships=memberships,
     )
 
 
@@ -603,6 +860,36 @@ async def reset_password(
 
 
 @router.post(
+    "/student-invitation/validate",
+    response_model=dict,
+    summary="Validate a student invitation token without consuming it",
+)
+def validate_student_invitation(
+    payload: StudentInvitationValidateRequest,
+    db: Annotated[Session, Depends(get_db)],
+) -> dict:
+    token = _normalize_invitation_token(payload.token)
+    invitation = db.execute(
+        select(StudentInvitation).where(StudentInvitation.token_hash == _hash_invitation_token(token))
+    ).scalar_one_or_none()
+    if invitation is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invitation link is invalid.")
+    if invitation.used_at is not None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This invitation link has already been used.")
+    expires_at = invitation.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=timezone.utc)
+    if expires_at < datetime.now(timezone.utc):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="This invitation link has expired. Ask your driving school for a new invitation.")
+    student = db.get(Student, invitation.student_id)
+    if student is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Associated student admission record no longer exists.")
+    if student.user_id is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="This student account has already been activated.")
+    return {"valid": True, "email": invitation.email, "full_name": student.full_name, "expires_at": expires_at.isoformat()}
+
+
+@router.post(
     "/student-activate",
     response_model=MessageResponse,
     status_code=status.HTTP_200_OK,
@@ -616,12 +903,14 @@ async def activate_student_account(
 ) -> MessageResponse:
     """Link a newly created Supabase Auth login to an existing Student record atomically."""
     student_activation_limiter.check(f"sa:{client_ip(request)}")
-    token_hash = hashlib.sha256(payload.token.strip().encode("utf-8")).hexdigest()
+    token = _normalize_invitation_token(payload.token)
+    token_hash = _hash_invitation_token(token)
     now = datetime.now(timezone.utc)
 
-    invitation = db.execute(
-        select(StudentInvitation).where(StudentInvitation.token_hash == token_hash)
-    ).scalar_one_or_none()
+    invitation_stmt = select(StudentInvitation).where(StudentInvitation.token_hash == token_hash)
+    if db.bind is not None and db.bind.dialect.name == "postgresql":
+        invitation_stmt = invitation_stmt.with_for_update()
+    invitation = db.execute(invitation_stmt).scalar_one_or_none()
 
     if invitation is None:
         raise HTTPException(
@@ -687,6 +976,7 @@ async def activate_student_account(
             email=invitation.email.lower(),
             full_name=student.full_name,
             phone=student.phone,
+            registration_role=UserRole.STUDENT.value,
             is_active=True,
             is_super_admin=False,
         )
@@ -698,7 +988,10 @@ async def activate_student_account(
                 school_id=invitation.school_id,
                 user_id=user.id,
                 role=UserRole.STUDENT.value,
-                is_active=True,
+                is_active=(
+                    student.status == StudentStatus.ACTIVE.value
+                    and student.admission_status == "admitted"
+                ),
                 invited_by_id=invitation.created_by_id,
             )
         )

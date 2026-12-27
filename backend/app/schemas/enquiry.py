@@ -11,12 +11,24 @@ from pydantic import BaseModel, EmailStr, Field
 
 from app.schemas.common import ORMModel, TimestampedRead
 
-EnquiryStatus = Literal["new", "contacted", "follow_up", "converted", "lost"]
+EnquiryStatus = Literal[
+    "new",
+    "assigned",
+    "in_progress",
+    "responded",
+    "closed",
+    "contacted",
+    "follow_up",
+    "admission_interested",
+    "converted",
+    "lost",
+]
 
 
 class EnquiryNoteCreate(BaseModel):
     note: str = Field(min_length=1, max_length=2000)
     follow_up_date: date | None = None
+    is_internal: bool = True
 
 
 class EnquiryNoteRead(ORMModel):
@@ -24,6 +36,7 @@ class EnquiryNoteRead(ORMModel):
     enquiry_id: UUID
     author_user_id: UUID | None = None
     note: str
+    is_internal: bool = True
     follow_up_date: date | None = None
     created_at: datetime
 
@@ -39,6 +52,13 @@ class EnquiryCreate(BaseModel):
     follow_up_date: date | None = None
     assigned_staff_id: UUID | None = None
     notes: str | None = None
+
+
+class StudentSupportRequest(BaseModel):
+    school_id: UUID
+    subject: str = Field(min_length=2, max_length=200)
+    message: str = Field(min_length=1, max_length=2000)
+    interested_course_id: UUID | None = None
 
 
 class EnquiryUpdate(BaseModel):
@@ -63,6 +83,8 @@ class EnquiryConvertRequest(BaseModel):
 
 class EnquiryRead(TimestampedRead):
     school_id: UUID
+    user_id: UUID | None = None
+    subject: str | None = None
     full_name: str
     phone: str
     email: str | None = None
@@ -75,6 +97,8 @@ class EnquiryRead(TimestampedRead):
     converted_student_id: UUID | None = None
     notes: str | None = None
     is_archived: bool
+    owner_approval_status: Literal["pending", "approved", "rejected"] | None = None
+    owner_approval_reason: str | None = None
     follow_up_notes: list[EnquiryNoteRead] = Field(default_factory=list)
 
 
@@ -101,6 +125,23 @@ class PublicEnquiryCreate(BaseModel):
     course_name: str | None = Field(default=None, max_length=200)
     notes: str | None = Field(default=None, max_length=1000)
     website: str | None = Field(default=None, max_length=200)  # Honeypot anti-spam field
+
+
+class EnquiryApprovalDecision(BaseModel):
+    status: Literal["approved", "rejected"]
+    decision_note: str = Field(min_length=1, max_length=1000)
+
+
+class StudentAdmissionUpdate(BaseModel):
+    admission_status: Literal[
+        "admission_processing",
+        "documents_pending",
+        "payment_pending",
+        "admitted",
+        "rejected",
+        "cancelled",
+    ]
+    confirmation_note: str | None = Field(default=None, max_length=1000)
 
 
 class PublicEnquiryResponse(BaseModel):

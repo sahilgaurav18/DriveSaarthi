@@ -15,6 +15,7 @@ import { RoleNavItem, RoleShell } from "@/components/shared/RoleShell";
 const STAFF_NAV: RoleNavItem[] = [
   { label: "Desk Overview", href: "/staff/dashboard", icon: LayoutDashboard },
   { label: "Students", href: "/staff/students", icon: Users },
+  { label: "Admissions", href: "/staff/admissions", icon: ClipboardCheck },
   { label: "Enquiries", href: "/staff/enquiries", icon: MessageSquare },
   { label: "Lessons & Schedule", href: "/staff/bookings", icon: Calendar },
   { label: "Attendance", href: "/staff/attendance", icon: ClipboardCheck },

@@ -1,81 +1,121 @@
 "use client";
 
-import React, { useMemo } from "react";
-import { AlertTriangle, FileBadge } from "lucide-react";
-import { useOwnerStore } from "@/components/owner/OwnerStoreProvider";
-import { StatusPill } from "@/components/owner/StatusPill";
-import { getMockSession } from "@/services/auth.service";
-import { daysUntil, formatDateShort } from "@/services/owner-mock.service";
+import React from "react";
+import Link from "next/link";
+import { Award, CalendarClock, FileBadge2 } from "lucide-react";
+import { useStudentData } from "@/components/student/StudentDataProvider";
+import {
+  EmptyStateCard,
+  PaymentStatusBadge,
+  StudentCard,
+  StudentLoadingSkeleton,
+  StudentPageHeader,
+  formatShortDate,
+} from "@/components/student/StudentUi";
 
 export default function StudentLicencePage() {
-  const { students, licences, settings } = useOwnerStore();
-  const session = typeof window !== "undefined" ? getMockSession() : null;
-  const me = useMemo(
-    () =>
-      students.find((s) => s.email.toLowerCase() === (session?.email ?? "").toLowerCase()) ??
-      students[0],
-    [students, session]
-  );
+  const { overview, loading, refreshing, refresh } = useStudentData();
 
-  if (!me) return null;
-  const myLicence = licences.find((l) => l.studentId === me.id);
-  const expDays = myLicence?.expiryDate ? daysUntil(myLicence.expiryDate) : 9999;
+  if (loading && !overview) return <StudentLoadingSkeleton />;
+
+  const licences = overview?.licences ?? [];
 
   return (
-    <div className="max-w-2xl space-y-5">
-      <div>
-        <h1 className="text-lg font-bold text-slate-900">Licence Status</h1>
-        <p className="text-xs text-slate-500">
-          Driving tests are generally eligible {settings.llMinTestDays}+ days after LL issue; LL expires after {settings.llExpiryMonths} months.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <StudentPageHeader
+        eyebrow="RTO & Licensing"
+        title="Licence Status"
+        description="Official Learner's Licence (LL) and Driving Licence (DL) application records maintained by your driving school."
+        onRefresh={() => void refresh()}
+        refreshing={refreshing}
+        actions={
+          <Link
+            href="/student/certificates"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-[#E2E8F0] bg-white px-3.5 py-2 text-xs font-semibold text-[#101D32] hover:bg-slate-50"
+          >
+            <Award className="h-3.5 w-3.5 text-[#0F766E]" />
+            Certificates
+          </Link>
+        }
+      />
 
-      {!myLicence ? (
-        <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
-          <FileBadge className="mx-auto h-8 w-8 text-slate-300" />
-          <p className="mt-2 font-semibold text-slate-700">No licence application recorded yet.</p>
-          <p className="mt-1">Contact the school desk to submit your LL documents.</p>
-        </div>
+      {licences.length === 0 ? (
+        <EmptyStateCard
+          icon={FileBadge2}
+          title="No licence applications yet"
+          description="When your school submits a Learner's Licence or Driving Licence application for you, its RTO number, test date, and status will appear here."
+          actionLabel="Ask About Licence Assistance"
+          actionHref="/student/support"
+        />
       ) : (
-        <section className="rounded-xl border border-slate-200 bg-white p-5 space-y-4">
-          <div className="flex items-start justify-between">
-            <div>
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                Application {myLicence.applicationNumber}
-              </p>
-              <h2 className="mt-0.5 text-base font-bold text-slate-900">
-                {myLicence.licenceType} Licence Tracking
-              </h2>
-            </div>
-            <StatusPill label={myLicence.status} />
-          </div>
+        <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
+          {licences.map((lic) => (
+            <StudentCard key={lic.id} className="space-y-4 p-6">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-base font-bold capitalize text-[#101D32]">
+                    {lic.licence_type.replace(/_/g, " ")} Licence — {lic.vehicle_class}
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {lic.rto_office ? `RTO: ${lic.rto_office}` : "RTO office pending"}
+                  </p>
+                </div>
+                <PaymentStatusBadge status={lic.status} />
+              </div>
 
-          {myLicence.expiryDate && expDays <= 30 && (
-            <div className="flex items-center gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-              <AlertTriangle className="h-4 w-4 text-amber-600" />
-              <span>
-                {expDays < 0
-                  ? `Your learner's licence expired ${Math.abs(expDays)} days ago.`
-                  : `Reminder: Your licence expires in ${expDays} days (${formatDateShort(myLicence.expiryDate)}).`}
-              </span>
-            </div>
-          )}
+              <div className="grid grid-cols-2 gap-3 rounded-xl bg-slate-50 p-4 text-xs">
+                <div>
+                  <span className="text-slate-400">Application Number</span>
+                  <p className="font-semibold text-[#101D32]">
+                    {lic.application_number || "Pending"}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-400">Licence Number</span>
+                  <p className="font-semibold text-[#101D32]">
+                    {lic.licence_number || "Not issued"}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-400">Test Date</span>
+                  <p className="flex items-center gap-1 font-semibold text-[#101D32]">
+                    <CalendarClock className="h-3.5 w-3.5 text-slate-400" />
+                    {lic.test_date ? formatShortDate(lic.test_date) : "Not scheduled"}
+                  </p>
+                </div>
+                <div>
+                  <span className="text-slate-400">Test Result</span>
+                  <p className="font-semibold capitalize text-[#101D32]">
+                    {lic.test_result.replace(/_/g, " ")}
+                  </p>
+                </div>
+                {lic.issue_date ? (
+                  <div>
+                    <span className="text-slate-400">Issue Date</span>
+                    <p className="font-semibold text-[#101D32]">
+                      {formatShortDate(lic.issue_date)}
+                    </p>
+                  </div>
+                ) : null}
+                {lic.expiry_date ? (
+                  <div>
+                    <span className="text-slate-400">Expiry Date</span>
+                    <p className="font-semibold text-[#101D32]">
+                      {formatShortDate(lic.expiry_date)}
+                    </p>
+                  </div>
+                ) : null}
+              </div>
 
-          <dl className="grid grid-cols-1 gap-3 border-t border-slate-100 pt-4 text-xs sm:grid-cols-2">
-            <div><dt className="text-slate-500">LL Number</dt><dd className="font-mono font-semibold text-slate-900">{myLicence.llNumber || "Pending"}</dd></div>
-            <div><dt className="text-slate-500">DL Number</dt><dd className="font-mono font-semibold text-teal-700">{myLicence.dlNumber || "Pending"}</dd></div>
-            <div><dt className="text-slate-500">Application Date</dt><dd className="font-semibold text-slate-800">{formatDateShort(myLicence.applicationDate)}</dd></div>
-            <div><dt className="text-slate-500">LL Issued</dt><dd className="font-semibold text-slate-800">{formatDateShort(myLicence.llIssuedDate)}</dd></div>
-            <div><dt className="text-slate-500">Driving Test Date</dt><dd className="font-semibold text-indigo-700">{myLicence.testDate ? `${formatDateShort(myLicence.testDate)} • ${myLicence.testSlot}` : "Not scheduled"}</dd></div>
-            <div><dt className="text-slate-500">Expiry Date</dt><dd className="font-semibold text-slate-800">{formatDateShort(myLicence.expiryDate)}</dd></div>
-          </dl>
-
-          {myLicence.notes && (
-            <p className="rounded-lg bg-slate-50 p-3 text-xs text-slate-600">{myLicence.notes}</p>
-          )}
-        </section>
+              {lic.notes ? (
+                <p className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 text-xs text-slate-600">
+                  {lic.notes}
+                </p>
+              ) : null}
+            </StudentCard>
+          ))}
+        </div>
       )}
     </div>
   );
 }
-

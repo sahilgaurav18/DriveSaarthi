@@ -140,6 +140,13 @@ export async function loadBackendOwnerState(
       patch.vehicles = vehicles;
     }
   });
+  if (patch.instructors && patch.vehicles) {
+    patch.instructors = patch.instructors.map((instructor) => ({
+      ...instructor,
+      assignedVehicleId:
+        vehicles.find((vehicle) => vehicle.assignedInstructorId === instructor.id)?.id ?? "",
+    }));
+  }
 
   let students: StudentRecord[] = [];
   track("students", studentsRes, (res) => {

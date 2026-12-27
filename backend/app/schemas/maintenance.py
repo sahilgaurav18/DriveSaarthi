@@ -30,6 +30,11 @@ class MaintenanceCreate(BaseModel):
     notes: str | None = None
 
 
+class MaintenanceIssueReport(BaseModel):
+    vehicle_id: UUID
+    description: str = Field(min_length=2, max_length=300)
+
+
 class MaintenanceUpdate(BaseModel):
     category: MaintenanceCategory | None = None
     description: str | None = Field(default=None, min_length=2, max_length=300)

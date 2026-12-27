@@ -129,10 +129,10 @@ export function Navbar() {
             Login
           </Link>
           <Link
-            href="/auth/student-signup"
+            href="/student/login"
             className="inline-flex h-9 items-center justify-center rounded-lg bg-[#F2A541] px-4 font-heading text-sm font-bold text-[#101D32] transition-colors hover:bg-[#e59530] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F2A541]"
           >
-            Student Signup
+            Student Portal
           </Link>
         </div>
 
@@ -176,11 +176,11 @@ export function Navbar() {
                 Login
               </Link>
               <Link
-                href="/auth/student-signup"
+                href="/student/login"
                 onClick={() => setMenuOpen(false)}
                 className="inline-flex h-10 w-full items-center justify-center rounded-lg bg-[#F2A541] font-heading text-sm font-bold text-[#101D32]"
               >
-                Student Signup
+                Student Portal
               </Link>
             </div>
           </nav>

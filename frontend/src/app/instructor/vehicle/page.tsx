@@ -13,8 +13,8 @@ export default function InstructorVehiclePage() {
   const me = useMemo(
     () =>
       instructors.find(
-        (i) => i.email.toLowerCase() === (session?.email ?? "").toLowerCase()
-      ) ?? instructors[0],
+        (i) => session?.email && i.email.toLowerCase() === session.email.toLowerCase()
+      ) ?? null,
     [instructors, session]
   );
 
@@ -64,7 +64,7 @@ export default function InstructorVehiclePage() {
           <h2 className="text-sm font-bold text-amber-900">Report a Vehicle Problem / Breakdown</h2>
         </div>
         <p className="mt-1 text-xs text-amber-800">
-          Reporting a breakdown moves this vehicle to <strong>Maintenance</strong> and notifies the Owner immediately so new bookings are blocked.
+          Reporting a breakdown logs it for school management and moves the vehicle to <strong>Maintenance</strong> so new bookings are blocked.
         </p>
         <form
           className="mt-3 space-y-3"

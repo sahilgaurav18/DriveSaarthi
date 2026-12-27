@@ -1,135 +1,456 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
-import { AlertCircle, Plus } from "lucide-react";
-import { useOwnerStore } from "@/components/owner/OwnerStoreProvider";
-import { StatusPill } from "@/components/owner/StatusPill";
-import { getMockSession } from "@/services/auth.service";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  formatDateShort,
-  formatTime12h,
-  getTomorrowISO,
-} from "@/services/owner-mock.service";
-
-const inputCls =
-  "mt-1 h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs outline-none focus:border-indigo-500";
+  AlertCircle,
+  CalendarClock,
+  CheckCircle2,
+  MapPin,
+  Star,
+  X,
+} from "lucide-react";
+import { BookingAvailabilitySlotApi, bookingService } from "@/services/booking.service";
+import { ConfirmDialog } from "@/components/owner/ConfirmDialog";
+import { useStudentData } from "@/components/student/StudentDataProvider";
+import {
+  BookingStatusBadge,
+  EmptyStateCard,
+  StudentCard,
+  StudentLoadingSkeleton,
+  StudentPageHeader,
+  formatShortDate,
+  formatTimeOnly,
+} from "@/components/student/StudentUi";
+import { StudentBookingDetailApi } from "@/types/api";
 
 export default function StudentLessonsPage() {
-  const { students, instructors, vehicles, courses, lessons, addLesson, cancelLesson } =
-    useOwnerStore();
-  const session = typeof window !== "undefined" ? getMockSession() : null;
-  const me = useMemo(
-    () =>
-      students.find((s) => s.email.toLowerCase() === (session?.email ?? "").toLowerCase()) ??
-      students[0],
-    [students, session]
+  const { overview, loading, refreshing, refresh } = useStudentData();
+
+  const [date, setDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [pickup, setPickup] = useState("");
+  const [selectedEnrollmentId, setSelectedEnrollmentId] = useState<string>("");
+  const [slots, setSlots] = useState<BookingAvailabilitySlotApi[]>([]);
+  const [slotsLoading, setSlotsLoading] = useState(false);
+  const [bookingBusy, setBookingBusy] = useState(false);
+  const [tab, setTab] = useState<"upcoming" | "history">("upcoming");
+  const [message, setMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<StudentBookingDetailApi | null>(null);
+  const [feedbackTarget, setFeedbackTarget] = useState<StudentBookingDetailApi | null>(null);
+  const [rating, setRating] = useState(5);
+  const [feedbackText, setFeedbackText] = useState("");
+  const [feedbackBusy, setFeedbackBusy] = useState(false);
+
+  const activeEnrollments = useMemo(
+    () => (overview?.enrollments ?? []).filter((e) => e.status === "active"),
+    [overview]
   );
 
-  const [date, setDate] = useState(getTomorrowISO());
-  const [startTime, setStartTime] = useState("10:00");
-  const [instructorId, setInstructorId] = useState(
-    me?.instructorId ?? instructors[0]?.id ?? ""
+  useEffect(() => {
+    if (!selectedEnrollmentId && activeEnrollments[0]?.id) {
+      setSelectedEnrollmentId(activeEnrollments[0].id);
+    }
+  }, [activeEnrollments, selectedEnrollmentId]);
+
+  const selectedEnrollment = useMemo(
+    () => activeEnrollments.find((e) => e.id === selectedEnrollmentId) ?? activeEnrollments[0] ?? null,
+    [activeEnrollments, selectedEnrollmentId]
   );
-  const [vehicleId, setVehicleId] = useState(
-    vehicles.find((v) => v.status !== "Maintenance")?.id ?? vehicles[0]?.id ?? ""
-  );
-  const [pickup, setPickup] = useState(me?.address || "School Gate");
-  const [error, setError] = useState<string | null>(null);
 
-  if (!me) return null;
+  const lessonDuration = selectedEnrollment?.course.lesson_duration_minutes ?? 45;
 
-  const myLessons = lessons
-    .filter((l) => l.studentId === me.id)
-    .sort((a, b) => `${b.date} ${b.startTime}`.localeCompare(`${a.date} ${a.startTime}`));
-  const myCourse = courses.find((c) => c.id === me.courseId) ?? courses[0];
+  const loadSlots = useCallback(async () => {
+    if (!date) return;
+    setSlotsLoading(true);
+    try {
+      const res = await bookingService.availability({
+        date,
+        duration_minutes: lessonDuration,
+        instructor_id: selectedEnrollment?.assigned_instructor_id || undefined,
+      });
+      setSlots(res);
+    } catch {
+      setSlots([]);
+    } finally {
+      setSlotsLoading(false);
+    }
+  }, [date, lessonDuration, selectedEnrollment?.assigned_instructor_id]);
 
-  const handleBook = (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    const ins = instructors.find((i) => i.id === instructorId);
-    const veh = vehicles.find((v) => v.id === vehicleId);
-    if (!ins || !veh) return setError("Please choose an instructor and vehicle.");
-    const res = addLesson({
-      date,
-      startTime,
-      durationMin: myCourse?.lessonDurationMin ?? 45,
-      studentId: me.id,
-      student: me.name,
-      instructorId: ins.id,
-      instructor: ins.name,
-      vehicleId: veh.id,
-      vehicle: veh.reg,
-      courseId: me.courseId,
-      course: me.course,
-      pickup: pickup || "School Gate",
-      status: "Scheduled",
-    });
-    if (!res.ok) setError(res.error ?? "Slot unavailable.");
+  useEffect(() => {
+    if (!overview) return;
+    void loadSlots();
+  }, [overview?.student.id, loadSlots]);
+
+  const bookSlot = async (slot: BookingAvailabilitySlotApi) => {
+    if (!overview) return;
+    setBookingBusy(true);
+    setMessage(null);
+    try {
+      await bookingService.create({
+        student_id: overview.student.id,
+        enrollment_id: selectedEnrollment?.id || null,
+        instructor_id: slot.instructor_id,
+        scheduled_start: slot.scheduled_start,
+        scheduled_end: slot.scheduled_end,
+        pickup_location: pickup.trim() || undefined,
+      });
+      setMessage({ type: "success", text: "Lesson booked and synced with your instructor." });
+      await Promise.all([refresh(), loadSlots()]);
+    } catch (err) {
+      setMessage({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not book this slot.",
+      });
+    } finally {
+      setBookingBusy(false);
+    }
   };
 
+  const handleConfirmCancel = async () => {
+    if (!cancelTarget) return;
+    const target = cancelTarget;
+    setCancelTarget(null);
+    setMessage(null);
+    try {
+      await bookingService.cancel(target.id, "Cancelled by student from portal");
+      setMessage({ type: "success", text: "Lesson cancelled successfully." });
+      await Promise.all([refresh(), loadSlots()]);
+    } catch (err) {
+      setMessage({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not cancel lesson.",
+      });
+    }
+  };
+
+  const handleSubmitFeedback = async () => {
+    if (!feedbackTarget) return;
+    setFeedbackBusy(true);
+    setMessage(null);
+    try {
+      await bookingService.submitFeedback(feedbackTarget.id, {
+        rating,
+        student_feedback: feedbackText.trim() || undefined,
+      });
+      setFeedbackTarget(null);
+      setFeedbackText("");
+      setRating(5);
+      setMessage({ type: "success", text: "Thank you! Your lesson rating has been saved." });
+      await refresh();
+    } catch (err) {
+      setMessage({
+        type: "error",
+        text: err instanceof Error ? err.message : "Could not submit feedback.",
+      });
+    } finally {
+      setFeedbackBusy(false);
+    }
+  };
+
+  if (loading && !overview) return <StudentLoadingSkeleton />;
+
+  const upcomingBookings = overview?.upcoming_bookings ?? [];
+  const allBookings = overview?.recent_bookings ?? [];
+  const displayedBookings = tab === "upcoming" ? upcomingBookings : allBookings;
+
   return (
-    <div className="space-y-5">
-      <div>
-        <h1 className="text-lg font-bold text-slate-900">My Lessons &amp; Booking</h1>
-        <p className="text-xs text-slate-500">
-          Book conflict-free slots within school operating hours or cancel upcoming bookings.
-        </p>
-      </div>
+    <div className="space-y-6">
+      <StudentPageHeader
+        eyebrow="Schedule & Bookings"
+        title="My Schedule"
+        description="Browse real instructor availability, book practical lessons, manage upcoming sessions, and rate completed classes."
+        onRefresh={() => {
+          void refresh();
+          void loadSlots();
+        }}
+        refreshing={refreshing || slotsLoading}
+      />
 
-      <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="text-sm font-bold text-slate-900">Book a New Lesson</h2>
-        {error && (
-          <p className="mt-3 flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700">
-            <AlertCircle className="h-4 w-4 shrink-0" /> {error}
-          </p>
-        )}
-        <form onSubmit={handleBook} className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
-          <div><label className="text-[11px] font-semibold text-slate-600">Date</label><input type="date" className={inputCls} value={date} onChange={(e) => setDate(e.target.value)} /></div>
-          <div><label className="text-[11px] font-semibold text-slate-600">Time</label><input type="time" className={inputCls} value={startTime} onChange={(e) => setStartTime(e.target.value)} /></div>
-          <div><label className="text-[11px] font-semibold text-slate-600">Instructor</label><select className={inputCls} value={instructorId} onChange={(e) => setInstructorId(e.target.value)}>{instructors.map((i) => <option key={i.id} value={i.id}>{i.name}</option>)}</select></div>
-          <div><label className="text-[11px] font-semibold text-slate-600">Vehicle</label><select className={inputCls} value={vehicleId} onChange={(e) => setVehicleId(e.target.value)}>{vehicles.filter((v) => v.status !== "Maintenance").map((v) => <option key={v.id} value={v.id}>{v.reg} ({v.type})</option>)}</select></div>
-          <div className="flex items-end"><button type="submit" className="inline-flex h-9 w-full cursor-pointer items-center justify-center gap-1 rounded-lg bg-slate-900 text-xs font-semibold text-white hover:bg-indigo-700"><Plus className="h-3.5 w-3.5" /> Book Slot</button></div>
-        </form>
-        <div className="mt-2.5 max-w-md">
-          <label className="text-[11px] font-semibold text-slate-600">Pick-up Point</label>
-          <input className={inputCls} value={pickup} onChange={(e) => setPickup(e.target.value)} />
+      {message ? (
+        <div
+          className={`flex items-center gap-2 rounded-xl border px-4 py-3 text-sm ${
+            message.type === "success"
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-rose-200 bg-rose-50 text-rose-700"
+          }`}
+        >
+          {message.type === "success" ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+          ) : (
+            <AlertCircle className="h-4 w-4 shrink-0" />
+          )}
+          <span>{message.text}</span>
         </div>
-      </section>
+      ) : null}
 
-      <section className="rounded-xl border border-slate-200 bg-white p-5">
-        <h2 className="text-sm font-bold text-slate-900">My Lesson History ({myLessons.length})</h2>
-        <div className="mt-3 overflow-x-auto rounded-lg border border-slate-200">
-          <table className="w-full min-w-[600px] text-left text-xs">
-            <thead className="bg-slate-50 text-[10px] font-semibold uppercase text-slate-500">
-              <tr>
-                <th className="px-3.5 py-2.5">Date &amp; Time</th>
-                <th className="px-3.5 py-2.5">Instructor</th>
-                <th className="px-3.5 py-2.5">Vehicle</th>
-                <th className="px-3.5 py-2.5">Status</th>
-                <th className="px-3.5 py-2.5 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {myLessons.map((l) => (
-                <tr key={l.id}>
-                  <td className="px-3.5 py-2.5 font-semibold text-slate-900">{formatDateShort(l.date)} • {formatTime12h(l.startTime)}</td>
-                  <td className="px-3.5 py-2.5 text-slate-700">{l.instructor}</td>
-                  <td className="px-3.5 py-2.5 font-mono text-[11px] text-slate-600">{l.vehicle}</td>
-                  <td className="px-3.5 py-2.5"><StatusPill label={l.status} /></td>
-                  <td className="px-3.5 py-2.5 text-right">
-                    {l.status === "Scheduled" && (
-                      <button type="button" onClick={() => cancelLesson(l.id)} className="cursor-pointer rounded border border-rose-200 px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50">
+      {/* Book a New Lesson */}
+      <StudentCard className="p-6">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-[family-name:var(--font-heading)] text-base font-bold text-[#101D32]">
+              Book a Driving Lesson
+            </h2>
+            <p className="text-xs text-slate-500">
+              Slots are verified in real time against school hours, instructor shifts, and conflicts.
+            </p>
+          </div>
+          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-700">
+            {lessonDuration} min session
+          </span>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+          {activeEnrollments.length > 0 ? (
+            <div>
+              <label className="text-xs font-semibold text-slate-600">Course</label>
+              <select
+                value={selectedEnrollment?.id ?? ""}
+                onChange={(e) => setSelectedEnrollmentId(e.target.value)}
+                className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-[#101D32]"
+              >
+                {activeEnrollments.map((e) => (
+                  <option key={e.id} value={e.id}>
+                    {e.course.name} ({e.remaining_lessons} left)
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : null}
+          <div>
+            <label className="text-xs font-semibold text-slate-600">Preferred Date</label>
+            <input
+              type="date"
+              value={date}
+              onChange={(e) => setDate(e.target.value)}
+              className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-[#101D32]"
+            />
+          </div>
+          <div>
+            <label className="text-xs font-semibold text-slate-600">Pickup Location</label>
+            <input
+              value={pickup}
+              onChange={(e) => setPickup(e.target.value)}
+              placeholder="e.g., School gate or home address"
+              className="mt-1 w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs text-[#101D32]"
+            />
+          </div>
+        </div>
+
+        <div className="mt-4">
+          {slotsLoading ? (
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+              {[0, 1, 2, 3].map((i) => (
+                <div key={i} className="h-16 animate-pulse rounded-xl bg-slate-100" />
+              ))}
+            </div>
+          ) : slots.filter((s) => s.available).length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 px-4 py-6 text-center text-xs text-slate-500">
+              No available slots found on {formatShortDate(date)}. Try another date.
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4">
+              {slots
+                .filter((s) => s.available)
+                .map((s) => (
+                  <button
+                    key={`${s.instructor_id}-${s.scheduled_start}`}
+                    type="button"
+                    disabled={bookingBusy}
+                    onClick={() => void bookSlot(s)}
+                    className="cursor-pointer rounded-xl border border-slate-200 bg-white p-3 text-left transition hover:border-[#3978E8] hover:bg-blue-50/50 disabled:opacity-50"
+                  >
+                    <p className="text-xs font-bold text-[#101D32]">
+                      {formatTimeOnly(s.scheduled_start)} – {formatTimeOnly(s.scheduled_end)}
+                    </p>
+                    <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                      {s.instructor_name}
+                    </p>
+                  </button>
+                ))}
+            </div>
+          )}
+        </div>
+      </StudentCard>
+
+      {/* Upcoming / History List */}
+      <StudentCard className="p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setTab("upcoming")}
+              className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                tab === "upcoming"
+                  ? "bg-[#101D32] text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              Upcoming ({upcomingBookings.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setTab("history")}
+              className={`cursor-pointer rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                tab === "history"
+                  ? "bg-[#101D32] text-white"
+                  : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+              }`}
+            >
+              All History ({allBookings.length})
+            </button>
+          </div>
+          {overview?.stats.attendance_rate !== null && overview?.stats.attendance_rate !== undefined ? (
+            <span className="text-xs font-semibold text-emerald-700">
+              Attendance Rate: {overview.stats.attendance_rate}%
+            </span>
+          ) : null}
+        </div>
+
+        <div className="mt-4">
+          {displayedBookings.length === 0 ? (
+            <EmptyStateCard
+              icon={CalendarClock}
+              title={tab === "upcoming" ? "No upcoming classes scheduled" : "No lesson history yet"}
+              description="Use the availability picker above to book your next practical driving lesson."
+            />
+          ) : (
+            <div className="space-y-3">
+              {displayedBookings.map((b) => (
+                <div
+                  key={b.id}
+                  className="flex flex-col gap-3 rounded-xl border border-slate-100 bg-slate-50/70 p-4 sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-bold text-[#101D32]">
+                        {formatShortDate(b.scheduled_start)} • {formatTimeOnly(b.scheduled_start)} –{" "}
+                        {formatTimeOnly(b.scheduled_end)}
+                      </span>
+                      <BookingStatusBadge status={b.status} />
+                    </div>
+                    <p className="text-xs text-slate-600">
+                      {b.course_name || "Practical Driving Lesson"}
+                      {b.instructor_name ? ` • Instructor: ${b.instructor_name}` : ""}
+                      {b.vehicle_label ? ` • ${b.vehicle_label}` : ""}
+                    </p>
+                    {b.pickup_location ? (
+                      <p className="flex items-center gap-1 text-[11px] text-slate-500">
+                        <MapPin className="h-3 w-3" />
+                        {b.pickup_location}
+                      </p>
+                    ) : null}
+                    {b.rating ? (
+                      <p className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-600">
+                        <Star className="h-3 w-3 fill-amber-400 text-amber-400" />
+                        Rated {b.rating}/5
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <div className="flex shrink-0 items-center gap-2">
+                    {["scheduled", "confirmed"].includes(b.status) ? (
+                      <button
+                        type="button"
+                        onClick={() => setCancelTarget(b)}
+                        className="cursor-pointer rounded-lg border border-rose-200 bg-white px-3 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-50"
+                      >
                         Cancel
                       </button>
-                    )}
-                  </td>
-                </tr>
+                    ) : null}
+                    {b.status === "completed" && !b.rating ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFeedbackTarget(b);
+                          setRating(5);
+                          setFeedbackText("");
+                        }}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-lg bg-[#3978E8] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#2563EB]"
+                      >
+                        <Star className="h-3.5 w-3.5" />
+                        Rate Lesson
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
               ))}
-            </tbody>
-          </table>
+            </div>
+          )}
         </div>
-      </section>
+      </StudentCard>
+
+      <ConfirmDialog
+        open={Boolean(cancelTarget)}
+        title="Cancel this driving lesson?"
+        description="Late cancellations may count as a used lesson according to your school's cancellation policy."
+        confirmLabel="Yes, Cancel Lesson"
+        onCancel={() => setCancelTarget(null)}
+        onConfirm={() => void handleConfirmCancel()}
+      />
+
+      {feedbackTarget ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#081827]/60 p-4 backdrop-blur-[2px]">
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <div className="flex items-start justify-between">
+              <div>
+                <h3 className="text-base font-bold text-[#101D32]">Rate Your Lesson</h3>
+                <p className="text-xs text-slate-500">
+                  {formatShortDate(feedbackTarget.scheduled_start)} •{" "}
+                  {feedbackTarget.instructor_name || "Instructor"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFeedbackTarget(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-4 flex justify-center gap-2">
+              {[1, 2, 3, 4, 5].map((star) => (
+                <button
+                  key={star}
+                  type="button"
+                  onClick={() => setRating(star)}
+                  className="cursor-pointer rounded-lg p-1.5 transition hover:bg-amber-50"
+                >
+                  <Star
+                    className={`h-7 w-7 ${
+                      star <= rating
+                        ? "fill-amber-400 text-amber-400"
+                        : "text-slate-300"
+                    }`}
+                  />
+                </button>
+              ))}
+            </div>
+            <textarea
+              value={feedbackText}
+              onChange={(e) => setFeedbackText(e.target.value)}
+              rows={3}
+              placeholder="Share optional feedback about this session…"
+              className="mt-4 w-full rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-[#3978E8] focus:outline-none"
+            />
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setFeedbackTarget(null)}
+                className="cursor-pointer rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={feedbackBusy}
+                onClick={() => void handleSubmitFeedback()}
+                className="cursor-pointer rounded-xl bg-[#101D32] px-4 py-2 text-xs font-semibold text-white hover:bg-[#163B5E] disabled:opacity-60"
+              >
+                {feedbackBusy ? "Saving…" : "Submit Rating"}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
-

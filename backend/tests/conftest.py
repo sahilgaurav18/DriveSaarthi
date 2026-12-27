@@ -137,12 +137,15 @@ def db_session(tmp_path) -> Generator[Session, None, None]:
 
 @pytest.fixture()
 def mock_auth_transport(token_factory: Callable[..., str]) -> httpx.MockTransport:
+    registered_auth_emails: dict[str, str] = {}
+
     def _handler(request: httpx.Request) -> httpx.Response:
         if request.url.path.endswith("/auth/v1/signup"):
             import json
 
             body = json.loads(request.content.decode())
-            uid = uuid.uuid4()
+            uid = uuid.uuid5(uuid.NAMESPACE_DNS, body["email"])
+            registered_auth_emails[str(uid)] = body["email"]
             token = token_factory(uid, email=body["email"])
             return httpx.Response(
                 200,
@@ -154,6 +157,7 @@ def mock_auth_transport(token_factory: Callable[..., str]) -> httpx.MockTranspor
                         "id": str(uid),
                         "email": body["email"],
                         "user_metadata": body.get("data", {}),
+                        "email_confirmed_at": None,
                     },
                 },
             )
@@ -175,6 +179,11 @@ def mock_auth_transport(token_factory: Callable[..., str]) -> httpx.MockTranspor
                         "id": str(uid),
                         "email": body.get("email", "fallback@example.com"),
                         "user_metadata": {"full_name": "Supabase Login User"},
+                        "email_confirmed_at": (
+                            None
+                            if body.get("password") == "UnverifiedPass!"
+                            else "2026-12-27T00:00:00Z"
+                        ),
                     },
                 },
             )
@@ -182,6 +191,18 @@ def mock_auth_transport(token_factory: Callable[..., str]) -> httpx.MockTranspor
             return httpx.Response(204)
         if request.url.path.endswith("/auth/v1/recover"):
             return httpx.Response(200, json={})
+        if request.url.path.endswith("/auth/v1/resend"):
+            return httpx.Response(200, json={})
+        if "/auth/v1/admin/users/" in request.url.path and request.method == "GET":
+            user_id = request.url.path.rsplit("/", 1)[-1]
+            return httpx.Response(
+                200,
+                json={
+                    "id": user_id,
+                    "email": registered_auth_emails.get(user_id, "aditi@registered.in"),
+                    "email_confirmed_at": "2026-12-27T00:00:00Z",
+                },
+            )
         if request.url.path.endswith("/auth/v1/user"):
             auth_hdr = request.headers.get("authorization", "")
             if "expired" in auth_hdr or "invalid" in auth_hdr:

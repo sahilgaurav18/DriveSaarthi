@@ -14,16 +14,21 @@ from app.api.deps import (
     PaginationParams,
     SchoolContext,
     build_paginated,
+    get_current_instructor_record,
     get_current_membership,
+    get_current_student_record,
     get_pagination,
     require_school_owner,
     require_school_staff,
 )
 from app.core.database import get_db, handle_integrity_error
 from app.models.base import UserRole
+from app.models.booking import Booking
 from app.models.instructor import Instructor
 from app.models.school import SchoolMember
+from app.models.student import Enrollment
 from app.models.user import User
+from app.models.vehicle import Vehicle
 from app.schemas.common import MessageResponse, PaginatedResponse
 from app.schemas.instructor import (
     InstructorAccountUpdateRequest,
@@ -40,22 +45,69 @@ from app.services.supabase_auth import (
 router = APIRouter(prefix="/instructors", tags=["Instructors"])
 
 
-def _to_instructor_read(db: Session, instructor: Instructor) -> InstructorRead:
-    has_login = instructor.user_id is not None
-    login_active = False
-    if instructor.user_id is not None:
-        member = db.execute(
-            select(SchoolMember).where(
-                SchoolMember.school_id == instructor.school_id,
-                SchoolMember.user_id == instructor.user_id,
-            )
-        ).scalar_one_or_none()
-        login_active = bool(member and member.is_active)
+def _student_assigned_instructor_ids(
+    db: Session,
+    school_id: uuid.UUID,
+    student_id: uuid.UUID,
+) -> set[uuid.UUID]:
+    enrolled = db.execute(
+        select(Enrollment.assigned_instructor_id).where(
+            Enrollment.school_id == school_id,
+            Enrollment.student_id == student_id,
+            Enrollment.assigned_instructor_id.is_not(None),
+        )
+    ).scalars().all()
+    booked = db.execute(
+        select(Booking.instructor_id).where(
+            Booking.school_id == school_id,
+            Booking.student_id == student_id,
+        )
+    ).scalars().all()
+    return {iid for iid in enrolled if iid is not None} | set(booked)
 
-    base = InstructorRead.model_validate(instructor)
+
+def _to_student_safe_instructor_read(db: Session, instructor: Instructor) -> InstructorRead:
+    base = _to_instructor_read(db, instructor)
     return base.model_copy(
-        update={"has_login_account": has_login, "login_active": login_active}
+        update={
+            "employee_code": "ASSIGNED",
+            "licence_number": "VERIFIED",
+            "licence_expiry": None,
+            "hourly_rate": base.hourly_rate.__class__("0.00"),
+        }
     )
+
+
+def _batch_to_instructor_reads(db: Session, instructors: list[Instructor]) -> list[InstructorRead]:
+    """Batch-load login-account status for many instructors in 1 query (no N+1)."""
+    if not instructors:
+        return []
+    user_ids = [i.user_id for i in instructors if i.user_id is not None]
+    school_ids = {i.school_id for i in instructors}
+    active_by_key: dict[tuple[uuid.UUID, uuid.UUID], bool] = {}
+    if user_ids:
+        members = db.execute(
+            select(SchoolMember.school_id, SchoolMember.user_id, SchoolMember.is_active).where(
+                SchoolMember.school_id.in_(school_ids),
+                SchoolMember.user_id.in_(user_ids),
+            )
+        ).all()
+        active_by_key = {(m.school_id, m.user_id): bool(m.is_active) for m in members}
+
+    results: list[InstructorRead] = []
+    for inst in instructors:
+        has_login = inst.user_id is not None
+        login_active = bool(active_by_key.get((inst.school_id, inst.user_id), False)) if has_login else False
+        results.append(
+            InstructorRead.model_validate(inst).model_copy(
+                update={"has_login_account": has_login, "login_active": login_active}
+            )
+        )
+    return results
+
+
+def _to_instructor_read(db: Session, instructor: Instructor) -> InstructorRead:
+    return _batch_to_instructor_reads(db, [instructor])[0]
 
 
 def _auto_code(prefix: str) -> str:
@@ -145,6 +197,19 @@ def list_instructors(
     search: str | None = Query(default=None, max_length=100),
 ) -> dict:
     filters = [Instructor.school_id == ctx.school_id]
+    if ctx.role == UserRole.INSTRUCTOR:
+        current = get_current_instructor_record(ctx, db)
+        if current is None:
+            return build_paginated([], 0, pagination)
+        filters.append(Instructor.id == current.id)
+    elif ctx.role == UserRole.STUDENT:
+        student = get_current_student_record(ctx, db)
+        if student is None:
+            return build_paginated([], 0, pagination)
+        allowed_ids = _student_assigned_instructor_ids(db, ctx.school_id, student.id)
+        if not allowed_ids:
+            return build_paginated([], 0, pagination)
+        filters.append(Instructor.id.in_(allowed_ids))
     if is_active is not None:
         filters.append(Instructor.is_active.is_(is_active))
     if gender is not None:
@@ -161,7 +226,20 @@ def list_instructors(
         .offset(pagination.offset)
         .limit(pagination.page_size)
     ).scalars().all()
-    return build_paginated([_to_instructor_read(db, i) for i in rows], total, pagination)
+    mapped = _batch_to_instructor_reads(db, list(rows))
+    if ctx.role == UserRole.STUDENT:
+        mapped = [
+            item.model_copy(
+                update={
+                    "employee_code": "ASSIGNED",
+                    "licence_number": "VERIFIED",
+                    "licence_expiry": None,
+                    "hourly_rate": item.hourly_rate.__class__("0.00"),
+                }
+            )
+            for item in mapped
+        ]
+    return build_paginated(mapped, total, pagination)
 
 
 @router.post(
@@ -198,6 +276,17 @@ async def create_instructor(
     emp_code = (payload.employee_code or _auto_code("INST")).upper()
     lic_no = (payload.licence_number or _auto_code("DL")).upper()
 
+    assigned_vehicle = None
+    if payload.assigned_vehicle_id is not None:
+        assigned_vehicle = db.execute(
+            select(Vehicle).where(
+                Vehicle.id == payload.assigned_vehicle_id,
+                Vehicle.school_id == ctx.school_id,
+            )
+        ).scalar_one_or_none()
+        if assigned_vehicle is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vehicle not found.")
+
     instructor = Instructor(
         school_id=ctx.school_id,
         user_id=payload.user_id,
@@ -219,6 +308,8 @@ async def create_instructor(
     created_auth_uid: uuid.UUID | None = None
     try:
         db.flush()
+        if assigned_vehicle is not None:
+            assigned_vehicle.assigned_instructor_id = instructor.id
         if payload.create_login:
             created_auth_uid = await _provision_instructor_login(
                 db=db,
@@ -263,6 +354,18 @@ def get_instructor(
     ).scalar_one_or_none()
     if instructor is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instructor not found.")
+    if ctx.role == UserRole.INSTRUCTOR:
+        current = get_current_instructor_record(ctx, db)
+        if current is None or instructor.id != current.id:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instructor not found.")
+    elif ctx.role == UserRole.STUDENT:
+        student = get_current_student_record(ctx, db)
+        if student is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instructor not found.")
+        allowed_ids = _student_assigned_instructor_ids(db, ctx.school_id, student.id)
+        if instructor.id not in allowed_ids:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instructor not found.")
+        return _to_student_safe_instructor_read(db, instructor)
     return _to_instructor_read(db, instructor)
 
 
@@ -287,6 +390,29 @@ def update_instructor(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Instructor not found.")
 
     updates = payload.model_dump(exclude_unset=True)
+    has_vehicle_assignment = "assigned_vehicle_id" in updates
+    assigned_vehicle_id = updates.pop("assigned_vehicle_id", None)
+    assigned_vehicle = None
+    if has_vehicle_assignment and assigned_vehicle_id is not None:
+        assigned_vehicle = db.execute(
+            select(Vehicle).where(
+                Vehicle.id == assigned_vehicle_id,
+                Vehicle.school_id == ctx.school_id,
+            ).with_for_update()
+        ).scalar_one_or_none()
+        if assigned_vehicle is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vehicle not found.")
+    if has_vehicle_assignment:
+        existing_vehicle_assignments = db.execute(
+            select(Vehicle).where(
+                Vehicle.school_id == ctx.school_id,
+                Vehicle.assigned_instructor_id == instructor.id,
+            ).with_for_update()
+        ).scalars().all()
+        for vehicle in existing_vehicle_assignments:
+            vehicle.assigned_instructor_id = None
+        if assigned_vehicle is not None:
+            assigned_vehicle.assigned_instructor_id = instructor.id
     if "employee_code" in updates and updates["employee_code"]:
         updates["employee_code"] = updates["employee_code"].upper()
     if "licence_number" in updates and updates["licence_number"]:

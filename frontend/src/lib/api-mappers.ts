@@ -141,7 +141,7 @@ export function mapVehicleFromApi(v: VehicleReadApi): VehicleRecord {
     year: v.year ?? new Date().getFullYear(),
     odometerKm: v.odometer_km ?? 0,
     status: toVehicleStatus(v.status),
-    assignedInstructorId: "",
+    assignedInstructorId: v.assigned_instructor_id ?? "",
     insuranceExpiry: v.insurance_expiry ?? "",
     pucExpiry: v.puc_expiry ?? "",
     fitnessExpiry: v.fitness_expiry ?? "",
@@ -153,6 +153,8 @@ export function mapVehicleFromApi(v: VehicleReadApi): VehicleRecord {
 
 function toStudentStatus(status: BackendStudentStatus): StudentStatus {
   switch (status) {
+    case "inquiry":
+      return "Pending Admission";
     case "completed":
       return "Completed";
     case "on_hold":
@@ -168,6 +170,9 @@ export function mapStudentFromApi(s: StudentReadApi): StudentRecord {
   return {
     id: s.id,
     admissionNumber: s.admission_number,
+    admissionStatus: s.admission_status,
+    batchName: s.batch_name,
+    section: s.section,
     enrollmentId: s.enrollment_id ?? undefined,
     name: s.full_name,
     phone: s.phone,
@@ -550,12 +555,22 @@ export function mapLicenceStatusToApi(status: LicenceStatus): BackendLicenceStat
 
 export function mapEnquiryStatusToApi(
   status: string
-): "new" | "contacted" | "follow_up" | "converted" | "lost" {
+): "new" | "assigned" | "in_progress" | "responded" | "closed" | "contacted" | "follow_up" | "admission_interested" | "converted" | "lost" {
   switch (status) {
+    case "Assigned":
+      return "assigned";
+    case "In Progress":
+      return "in_progress";
+    case "Responded":
+      return "responded";
+    case "Closed":
+      return "closed";
     case "Contacted":
       return "contacted";
     case "Follow-up":
       return "follow_up";
+    case "Admission Interested":
+      return "admission_interested";
     case "Converted":
       return "converted";
     case "Lost":
@@ -566,13 +581,33 @@ export function mapEnquiryStatusToApi(
 }
 
 export function mapEnquiryStatusFromApi(
-  status: "new" | "contacted" | "follow_up" | "converted" | "lost"
-): "New" | "Contacted" | "Follow-up" | "Converted" | "Lost" {
+  status:
+    | "new"
+    | "assigned"
+    | "in_progress"
+    | "responded"
+    | "closed"
+    | "contacted"
+    | "follow_up"
+    | "admission_interested"
+    | "converted"
+    | "lost"
+): "New" | "Assigned" | "In Progress" | "Responded" | "Closed" | "Contacted" | "Follow-up" | "Admission Interested" | "Converted" | "Lost" {
   switch (status) {
+    case "assigned":
+      return "Assigned";
+    case "in_progress":
+      return "In Progress";
+    case "responded":
+      return "Responded";
+    case "closed":
+      return "Closed";
     case "contacted":
       return "Contacted";
     case "follow_up":
       return "Follow-up";
+    case "admission_interested":
+      return "Admission Interested";
     case "converted":
       return "Converted";
     case "lost":

@@ -9,18 +9,21 @@ from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.deps import (
     PaginationParams,
     SchoolContext,
     build_paginated,
+    get_current_instructor_record,
     get_pagination,
     require_instructor,
     require_school_staff,
 )
 from app.core.database import get_db
+from app.models.base import UserRole, VehicleStatus
+from app.models.booking import Booking
 from app.models.maintenance import MaintenanceRecord
 from app.models.vehicle import Vehicle
 from app.schemas.common import MessageResponse, PaginatedResponse
@@ -28,6 +31,7 @@ from app.schemas.maintenance import (
     MaintenanceCategory,
     MaintenanceCreate,
     MaintenanceRead,
+    MaintenanceIssueReport,
     MaintenanceStatus,
     MaintenanceSummaryResponse,
     MaintenanceUpdate,
@@ -92,6 +96,26 @@ def list_maintenance(
     include_archived: bool = Query(default=False),
 ) -> dict:
     filters = [MaintenanceRecord.school_id == ctx.school_id]
+    if ctx.role == UserRole.INSTRUCTOR:
+        instructor = get_current_instructor_record(ctx, db)
+        if instructor is None:
+            return build_paginated([], 0, pagination)
+        assigned_vehicle_ids = select(Booking.vehicle_id).where(
+            Booking.school_id == ctx.school_id,
+            Booking.instructor_id == instructor.id,
+            Booking.vehicle_id.is_not(None),
+        )
+        filters.append(
+            or_(
+                MaintenanceRecord.vehicle_id.in_(
+                    select(Vehicle.id).where(
+                        Vehicle.school_id == ctx.school_id,
+                        Vehicle.assigned_instructor_id == instructor.id,
+                    )
+                ),
+                MaintenanceRecord.vehicle_id.in_(assigned_vehicle_ids),
+            )
+        )
     if not include_archived:
         filters.append(MaintenanceRecord.is_archived.is_(False))
     if vehicle_id is not None:
@@ -114,6 +138,51 @@ def list_maintenance(
         .all()
     )
     return build_paginated([MaintenanceRead.model_validate(r) for r in rows], total, pagination)
+
+
+@router.post(
+    "/issues",
+    response_model=MaintenanceRead,
+    status_code=status.HTTP_201_CREATED,
+    summary="Report a vehicle issue and flag the vehicle for maintenance",
+)
+def report_vehicle_issue(
+    payload: MaintenanceIssueReport,
+    ctx: Annotated[SchoolContext, Depends(require_instructor)],
+    db: Annotated[Session, Depends(get_db)],
+) -> MaintenanceRead:
+    vehicle = db.execute(
+        select(Vehicle).where(
+            Vehicle.id == payload.vehicle_id,
+            Vehicle.school_id == ctx.school_id,
+        )
+    ).scalar_one_or_none()
+    if vehicle is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vehicle not found.")
+    if ctx.role == UserRole.INSTRUCTOR:
+        instructor = get_current_instructor_record(ctx, db)
+        if instructor is None or vehicle.assigned_instructor_id != instructor.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Instructors may only report issues for their assigned vehicles.",
+            )
+
+    report = MaintenanceRecord(
+        school_id=ctx.school_id,
+        vehicle_id=vehicle.id,
+        category="repair",
+        description=payload.description.strip(),
+        service_date=date.today(),
+        cost=Decimal("0.00"),
+        odometer_km=vehicle.odometer_km,
+        status="scheduled",
+        created_by_id=ctx.user.id,
+    )
+    vehicle.status = VehicleStatus.MAINTENANCE.value
+    db.add(report)
+    db.commit()
+    db.refresh(report)
+    return MaintenanceRead.model_validate(report)
 
 
 @router.post(

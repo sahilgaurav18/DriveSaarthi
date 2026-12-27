@@ -5,6 +5,7 @@ const STYLES: Record<string, string> = {
   Active: "bg-teal-50 text-teal-700 ring-teal-200",
   Completed: "bg-indigo-50 text-indigo-700 ring-indigo-200",
   "Pending Docs": "bg-amber-50 text-amber-700 ring-amber-200",
+  "Pending Admission": "bg-violet-50 text-violet-700 ring-violet-200",
   Inactive: "bg-slate-100 text-slate-600 ring-slate-200",
 
   // Lessons & Schedule
@@ -29,6 +30,7 @@ const STYLES: Record<string, string> = {
   New: "bg-blue-50 text-blue-700 ring-blue-200",
   Contacted: "bg-indigo-50 text-indigo-700 ring-indigo-200",
   "Follow-up": "bg-amber-50 text-amber-700 ring-amber-200",
+  "Admission Interested": "bg-violet-50 text-violet-700 ring-violet-200",
   "Trial Booked": "bg-indigo-50 text-indigo-700 ring-indigo-200",
   Converted: "bg-teal-50 text-teal-700 ring-teal-200",
   Lost: "bg-slate-100 text-slate-500 ring-slate-200",

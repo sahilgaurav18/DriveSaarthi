@@ -5,6 +5,11 @@ import {
   EnrollmentReadApi,
   MessageResponse,
   PaginatedResponse,
+  StudentCertificateItemApi,
+  StudentEnrollmentOverviewApi,
+  StudentOrderResponseApi,
+  StudentPaymentReceiptApi,
+  StudentPortalOverviewApi,
   StudentReadApi,
 } from "@/types/api";
 
@@ -51,8 +56,48 @@ export const studentService = {
 
   get: (studentId: string) => api.get<StudentReadApi>(`/students/${studentId}`),
 
+  getMe: () => api.get<StudentReadApi>("/students/me"),
+
+  getOverview: () => api.get<StudentPortalOverviewApi>("/students/me/overview"),
+
+  listMyEnrollments: () =>
+    api.get<StudentEnrollmentOverviewApi[]>("/students/me/enrollments"),
+
+  listMyCertificates: () =>
+    api.get<StudentCertificateItemApi[]>("/students/me/certificates"),
+
+  getMyReceipt: (paymentId: string) =>
+    api.get<StudentPaymentReceiptApi>(`/students/me/receipts/${paymentId}`),
+
+  createCourseOrder: (payload: {
+    course_id: string;
+    preferred_instructor_id?: string | null;
+    start_date?: string | null;
+    notes?: string | null;
+  }) => api.post<StudentOrderResponseApi>("/students/me/course-orders", payload),
+
+  listMyAdmissions: () => api.get<StudentReadApi[]>("/students/my-admissions"),
+
+  updateAdmission: (
+    studentId: string,
+    payload: {
+      admission_status: string;
+      confirmation_note?: string | null;
+    }
+  ) => api.patch<StudentReadApi>(`/students/${studentId}/admission`, payload),
+
+  linkRegistration: (studentId: string, email: string) =>
+    api.post<StudentReadApi>(`/students/${studentId}/link-registration`, { email }),
+
+  updateMe: (payload: Partial<StudentCreatePayload>) =>
+    api.patch<StudentReadApi>("/students/me", payload),
+
   create: (payload: StudentCreatePayload) =>
-    api.post<StudentReadApi>("/students", payload),
+    api.post<StudentReadApi>("/students", {
+      ...payload,
+      user_id: null,
+      status: "inquiry",
+    }),
 
   update: (studentId: string, payload: Partial<StudentCreatePayload>) =>
     api.patch<StudentReadApi>(`/students/${studentId}`, payload),

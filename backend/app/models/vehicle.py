@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+import uuid
 from datetime import date
 
 from sqlalchemy import (
     Boolean,
     CheckConstraint,
     Date,
+    ForeignKey,
     Index,
     Integer,
     String,
     Text,
     UniqueConstraint,
+    Uuid,
+    text,
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -47,9 +51,22 @@ class Vehicle(Base, UUIDPrimaryKeyMixin, TenantMixin, TimestampMixin):
         ),
         CheckConstraint("odometer_km >= 0", name="odometer_non_negative"),
         Index("ix_vehicles_school_status", "school_id", "status"),
+        Index(
+            "uq_vehicles_school_instructor",
+            "school_id",
+            "assigned_instructor_id",
+            unique=True,
+            postgresql_where=text("assigned_instructor_id IS NOT NULL"),
+            sqlite_where=text("assigned_instructor_id IS NOT NULL"),
+        ),
     )
 
     registration_number: Mapped[str] = mapped_column(String(40), nullable=False)
+    assigned_instructor_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("instructors.id", ondelete="SET NULL"),
+        nullable=True,
+    )
     make: Mapped[str] = mapped_column(String(80), nullable=False)
     model: Mapped[str] = mapped_column(String(80), nullable=False)
     year: Mapped[int | None] = mapped_column(Integer, nullable=True)
