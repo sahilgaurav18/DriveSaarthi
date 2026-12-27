@@ -1,397 +1,584 @@
 # 🚗 DriveSaarthi — FirstGear Driving School, Pune
 
-**A Smart Driving School Management & Operations Platform**
+### Smart Driving School Management & Operations Platform
 
-> Streamlining admissions, learner management, instructor scheduling, vehicle allocation, lesson bookings, payments, and driving licence tracking through one centralized management system.
+> **One Platform. Every Role. Complete Driving School Management.**
+
+DriveSaarthi is a centralized, full-stack driving school management system designed for **FirstGear Driving School, Pune, Maharashtra, India**.
+
+It streamlines driving school operations, including student enquiries, admissions, instructor management, vehicle allocation, lesson scheduling, attendance, driving progress, payments, licence tracking, and administrative reporting.
+
+The platform connects five user roles through dedicated dashboards: **Owner, Staff, Instructor, Student, and Parent**.
+
+---
 
 <p align="center">
 
-![Project Status](https://img.shields.io/badge/Project-Active_Development-blue)
-![Frontend](https://img.shields.io/badge/Frontend-Next.js_15-black)
+![Project](https://img.shields.io/badge/Project-DriveSaarthi-blue)
+![Status](https://img.shields.io/badge/Status-Active%20Development-orange)
+![Frontend](https://img.shields.io/badge/Frontend-Next.js%2015-black)
 ![Backend](https://img.shields.io/badge/Backend-FastAPI-009688)
-![Database](https://img.shields.io/badge/Database-PostgreSQL_16-336791)
-![Language](https://img.shields.io/badge/Language-TypeScript%20%7C%20Python-blue)
+![Database](https://img.shields.io/badge/Database-PostgreSQL%2016-336791)
+![Language](https://img.shields.io/badge/Languages-Python%20%7C%20TypeScript-blue)
 
 </p>
 
 ---
 
-## 📌 Table of Contents
+# 📑 Table of Contents
 
 1. [Project Overview](#-project-overview)
 2. [About FirstGear Driving School](#-about-firstgear-driving-school)
 3. [Problem Statement](#-problem-statement)
 4. [Project Objectives](#-project-objectives)
 5. [Key Features](#-key-features)
-6. [User Roles and Permissions](#-user-roles-and-permissions)
+6. [User Roles and Dashboards](#-user-roles-and-dashboards)
 7. [Core Business Workflows](#-core-business-workflows)
 8. [Technology Stack](#-technology-stack)
 9. [System Architecture](#-system-architecture)
-10. [Project Structure](#-project-structure)
+10. [Project Directory Structure](#-project-directory-structure)
 11. [Database Architecture](#-database-architecture)
-12. [Authentication and Security](#-authentication-and-security)
-13. [Installation and Setup](#-installation-and-setup)
-14. [Environment Configuration](#-environment-configuration)
-15. [Database Migrations and Seeding](#-database-migrations-and-seeding)
-16. [Running the Application](#-running-the-application)
-17. [API Documentation](#-api-documentation)
-18. [Testing and Quality Assurance](#-testing-and-quality-assurance)
-19. [Development Roadmap](#-development-roadmap)
-20. [Business Rules](#-business-rules)
-21. [Future Enhancements](#-future-enhancements)
-22. [Contributing](#-contributing)
-23. [License](#-license)
+12. [Authentication and Authorization](#-authentication-and-authorization)
+13. [Prerequisites](#-prerequisites)
+14. [Installation and Setup](#-installation-and-setup)
+15. [Environment Configuration](#-environment-configuration)
+16. [Database Migrations and Seed Data](#-database-migrations-and-seed-data)
+17. [How to Run the Project](#-how-to-run-the-project)
+18. [Sample Login Accounts](#-sample-login-accounts)
+19. [API Documentation](#-api-documentation)
+20. [Testing and Quality Assurance](#-testing-and-quality-assurance)
+21. [Development Roadmap](#-development-roadmap)
+22. [Important Business Rules](#-important-business-rules)
+23. [Security Considerations](#-security-considerations)
+24. [Future Enhancements](#-future-enhancements)
+25. [Troubleshooting](#-troubleshooting)
+26. [Contributing](#-contributing)
+27. [Project Information](#-project-information)
+28. [Acknowledgements](#-acknowledgements)
 
 ---
 
-## 📖 Project Overview
+# 📖 1. Project Overview
 
-**DriveSaarthi** is a centralized driving school management system designed for **FirstGear Driving School, Pune**.
+**DriveSaarthi** is a smart driving school management platform developed to digitize and automate the complete operational workflow of a driving school.
 
-The platform aims to digitize and automate the daily operations of a driving school by connecting owners, administrative staff, instructors, students, and parents through role-specific dashboards.
+Traditional driving schools often depend on manual registers, spreadsheets, phone calls, and disconnected systems to manage their daily activities.
 
-Instead of managing admissions, enquiries, lesson schedules, vehicle assignments, payments, and licence-related information through disconnected spreadsheets, registers, and manual communication, DriveSaarthi provides a unified digital platform.
+DriveSaarthi brings these operations together into one centralized platform.
 
-The system follows a role-based architecture where every user receives access to the information and operations relevant to their responsibilities.
+The application provides separate dashboards according to user roles, ensuring that each person can access the information and functionalities relevant to their responsibilities.
+
+### Main Goals
+
+- Centralized driving school management.
+- Digital enquiry and admission processing.
+- Efficient student and instructor management.
+- Automated lesson scheduling.
+- Prevention of instructor and vehicle double bookings.
+- Real-time visibility into student training progress.
+- Transparent fee and payment management.
+- Driving licence application and expiry tracking.
+- Better communication between students, instructors, staff, parents, and owners.
+- Centralized reporting and operational analytics.
 
 ### Core Philosophy
 
-**One Platform. Every Role. Complete Driving School Management.**
-
-DriveSaarthi focuses on:
-
-- Centralized school administration.
-- Efficient enquiry and admission management.
-- Transparent instructor and student coordination.
-- Conflict-free lesson scheduling.
-- Vehicle and fleet management.
-- Financial and payment tracking.
-- Driving progress monitoring.
-- Licence application and expiry tracking.
-- Real-time operational visibility.
+**DriveSaarthi — Connecting Every Learner, Instructor, and Journey.**
 
 ---
 
-## 🏫 About FirstGear Driving School
+# 🏫 2. About FirstGear Driving School
 
-The platform is designed around the operational requirements of FirstGear Driving School, Pune.
+DriveSaarthi is designed around the operational requirements of FirstGear Driving School, Pune.
 
-| Operational Resource | Capacity |
+### School Operational Capacity
+
+| Resource | Quantity |
 |---|---:|
 | Cars | 12 |
 | Scooters | 6 |
-| Instructors | 10 |
-| New learners per month | Approximately 120 |
-| Total vehicles | 18 |
-| User categories | 5 |
+| Total Vehicles | 18 |
+| Driving Instructors | 10 |
+| New Learners per Month | Approximately 120 |
+| User Roles | 5 |
 
-These operational figures provide the baseline for designing scheduling, resource allocation, admissions, and reporting functionality.
-
----
-
-## ❗ Problem Statement
-
-Traditional driving school management often involves several operational challenges:
-
-1. Enquiries and admission records are maintained manually.
-2. Student information is distributed across multiple registers.
-3. Instructors and vehicles are assigned without centralized availability tracking.
-4. Double bookings can occur due to scheduling conflicts.
-5. Lesson attendance and progress are difficult to monitor.
-6. Payment records and outstanding balances require manual reconciliation.
-7. Parents have limited visibility into learner progress.
-8. Driving licence application and expiry dates are difficult to track.
-9. Owners lack a consolidated view of school performance.
-10. Communication between students, instructors, and administrative staff is fragmented.
-
-DriveSaarthi addresses these challenges through a centralized, role-based management platform.
+These figures provide the baseline for designing student capacity, vehicle utilization, instructor scheduling, and operational reporting.
 
 ---
 
-## 🎯 Project Objectives
+# ❗ 3. Problem Statement
 
-The primary objectives are:
+Managing a driving school manually creates several operational difficulties.
 
-- Build a centralized driving school management platform.
-- Automate student enquiry and admission workflows.
-- Provide dedicated dashboards for all user roles.
-- Maintain accurate instructor and vehicle availability.
-- Prevent overlapping lesson reservations at the database level.
-- Track student attendance and driving progress.
-- Maintain transparent fee, payment, and billing records.
-- Simplify licence application and expiry tracking.
-- Improve communication between students, instructors, staff, and owners.
-- Provide management reports for informed decision-making.
+### Existing Challenges
+
+1. Student enquiries are difficult to track consistently.
+2. Admission records are maintained across multiple registers.
+3. Student documents are not centrally organized.
+4. Instructor assignments require manual coordination.
+5. Vehicle availability is difficult to monitor.
+6. Multiple students may request the same instructor or vehicle at overlapping times.
+7. Lesson attendance and driving progress are difficult to track.
+8. Payment history and outstanding fees require manual calculations.
+9. Parents have limited visibility into learner progress.
+10. Licence application and expiry dates can be missed.
+11. Owners lack a consolidated view of business performance.
+12. Communication between staff, students, and instructors is fragmented.
+
+### Proposed Solution
+
+DriveSaarthi provides a unified digital solution where all essential driving school activities are connected through centralized data and role-based dashboards.
 
 ---
 
-## ✨ Key Features
+# 🎯 4. Project Objectives
 
-### 1. Owner Dashboard
+The project aims to:
 
-The owner dashboard provides centralized visibility into the overall operations of the driving school.
+- Develop a complete driving school management system.
+- Digitize student registration and admission.
+- Create separate dashboards for all five user roles.
+- Maintain centralized student and instructor records.
+- Manage cars, scooters, and vehicle availability.
+- Prevent overlapping lesson bookings.
+- Monitor practical and theoretical training progress.
+- Maintain accurate payment and billing records.
+- Track licence applications and expiry dates.
+- Provide operational and financial reports.
+- Improve communication and transparency.
+- Build a scalable foundation for future multi-branch expansion.
 
-**Planned dashboard capabilities:**
+---
 
-- Total registered students.
-- New admissions.
-- Pending enquiries.
-- Active and inactive learners.
-- Available and assigned instructors.
-- Vehicle availability.
-- Daily and upcoming lesson bookings.
-- Revenue and payment summaries.
-- Outstanding student fees.
-- Instructor performance.
-- Vehicle maintenance status.
-- Operational reports and analytics.
-- Staff and instructor management.
+# ✨ 5. Key Features
 
-### 2. Staff Dashboard
+## 5.1 Centralized School Management
 
-The staff dashboard focuses on administrative and day-to-day operations.
+A centralized platform for managing school operations and maintaining consistent information across all user roles.
 
-**Capabilities:**
+## 5.2 Enquiry Management
+
+- Receive prospective student enquiries.
+- Maintain enquiry records.
+- Assign follow-up responsibilities.
+- Track enquiry status.
+- Communicate course and fee information.
+- Convert interested enquiries into admissions.
+
+## 5.3 Student Admission Management
+
+- Register new learners.
+- Maintain student profiles.
+- Store personal and contact information.
+- Upload required documents.
+- Maintain course enrolment information.
+- Link existing student accounts to admission records.
+- Maintain admission status.
+
+## 5.4 Instructor Management
+
+- Maintain instructor profiles.
+- Store contact information.
+- Manage instructor availability.
+- Assign students.
+- Manage instructor shifts.
+- Monitor lesson schedules.
+- Track training activities.
+
+## 5.5 Vehicle Management
+
+- Register cars and scooters.
+- Maintain vehicle details.
+- Track vehicle availability.
+- Allocate vehicles to instructors and lessons.
+- Maintain servicing records.
+- Monitor vehicle maintenance.
+
+## 5.6 Course Management
+
+- Create and maintain driving courses.
+- Define course duration.
+- Maintain course pricing.
+- Define practical training sessions.
+- Track theoretical training.
+- Manage course enrolments.
+
+## 5.7 Lesson Booking Management
+
+- Create lesson bookings.
+- Validate instructor availability.
+- Validate vehicle availability.
+- Check instructor shifts.
+- Prevent overlapping reservations.
+- Reschedule lessons.
+- Process cancellations.
+- Maintain booking history.
+
+## 5.8 Training Progress Management
+
+- Record practical driving lessons.
+- Track student attendance.
+- Maintain instructor feedback.
+- Monitor driving skill development.
+- Track simulator sessions.
+- Track theory sessions.
+- Maintain student training history.
+
+## 5.9 Payment and Billing Management
+
+- Maintain course fee details.
+- Record payments.
+- Track pending balances.
+- Generate payment records.
+- Maintain transaction history.
+- Support itemized billing.
+- Track applicable GST and government charges.
+- Calculate instructor payment records.
+
+## 5.10 Driving Licence Management
+
+- Track licence application status.
+- Maintain learner licence details.
+- Record driving test information.
+- Track expiry dates.
+- Generate reminders.
+- Maintain licence-related records.
+
+## 5.11 Reporting and Analytics
+
+- Student admission reports.
+- Enquiry conversion reports.
+- Instructor performance reports.
+- Vehicle utilization reports.
+- Lesson booking reports.
+- Payment and revenue reports.
+- Outstanding fee reports.
+- Overall school performance summaries.
+
+---
+
+# 👥 6. User Roles and Dashboards
+
+DriveSaarthi supports five primary user roles.
+
+## 6.1 Owner Dashboard
+
+The Owner Dashboard provides an overall view of driving school operations.
+
+### Main Responsibilities
+
+- Manage the entire driving school.
+- Monitor total student registrations.
+- View new admissions.
+- Monitor pending enquiries.
+- Manage staff and instructors.
+- Manage vehicles and courses.
+- Monitor lesson bookings.
+- View financial summaries.
+- Track outstanding payments.
+- Monitor vehicle maintenance.
+- View school performance analytics.
+- Access administrative reports.
+- Manage school settings and permissions.
+
+### Dashboard Overview
+
+The dashboard is intended to provide:
+
+| Information | Purpose |
+|---|---|
+| Total Students | Overall learner count |
+| Active Students | Currently enrolled learners |
+| New Admissions | Recent registrations |
+| Pending Enquiries | Prospective learners |
+| Total Instructors | Instructor capacity |
+| Available Vehicles | Fleet availability |
+| Today's Lessons | Daily operational overview |
+| Monthly Revenue | Financial monitoring |
+| Outstanding Fees | Pending collections |
+| Vehicle Maintenance | Fleet management |
+
+## 6.2 Staff Dashboard
+
+The Staff Dashboard handles administrative and operational activities.
+
+### Main Responsibilities
 
 - Manage student enquiries.
-- Follow up with prospective learners.
-- Register and update student records.
-- Process admission information.
-- Upload and manage student documents.
-- Maintain course information.
-- Coordinate instructor assignments.
-- Manage lesson scheduling.
-- Track payment records.
-- Update student administrative information.
-- Coordinate with the owner and instructors.
+- Register new students.
+- Update existing student information.
+- Complete admission procedures.
+- Upload documents.
+- Manage course information.
+- Coordinate instructors.
+- Assist with lesson bookings.
+- Maintain payment records.
+- Update administrative information.
+- Communicate with owners and instructors.
 
-### 3. Instructor Dashboard
+Staff updates should be reflected in the corresponding student records and authorized dashboards.
 
-The instructor dashboard provides the tools needed to manage assigned lessons and student training.
+## 6.3 Instructor Dashboard
 
-**Planned capabilities:**
+The Instructor Dashboard helps instructors manage their daily teaching responsibilities.
+
+### Main Responsibilities
 
 - View assigned students.
 - View daily lesson schedules.
-- Check upcoming bookings.
-- Access learner information.
-- Update lesson attendance.
-- Record driving lesson progress.
-- Submit practical training feedback.
-- Track student performance.
-- Report vehicle-related issues.
-- Access assigned vehicle information.
+- Check upcoming lessons.
+- View allocated vehicles.
+- Update attendance.
+- Record practical lesson progress.
+- Submit student feedback.
+- Monitor learner development.
+- Report vehicle issues.
+- Access relevant student training information.
 
-### 4. Student Dashboard
+## 6.4 Student Dashboard
 
-The student dashboard acts as the learner's personal driving school portal.
+The Student Dashboard provides learners with their personal driving school information.
 
-**Planned capabilities:**
+### Main Responsibilities and Information
 
-- View personal profile.
-- Access admission details.
-- View enrolled courses.
-- Check course duration and fee details.
-- View assigned instructor.
-- View allocated vehicle information.
-- Check upcoming driving lessons.
-- View lesson booking history.
-- Track attendance.
-- Monitor practical driving progress.
-- View simulator and theory training progress.
-- Access payment history.
-- Check outstanding fees.
-- View uploaded documents.
-- Track driving licence application status.
+**Personal Information**
+- Student profile.
+- Registered contact information.
+- Admission details.
+- Course enrolment.
+
+**Course Information**
+- Enrolled course.
+- Course duration.
+- Course fee.
+- Course completion status.
+
+**Instructor and Vehicle**
+- Assigned instructor.
+- Allocated vehicle.
+- Relevant instructor details.
+
+**Lesson Management**
+- Upcoming lessons.
+- Booking history.
+- Lesson attendance.
+- Rescheduling information.
+
+**Training Progress**
+- Practical driving progress.
+- Theory training progress.
+- Simulator sessions.
+- Instructor feedback.
+- Course completion progress.
+
+**Financial Information**
+- Total course fee.
+- Amount paid.
+- Outstanding balance.
+- Payment history.
+- Receipts.
+
+**Documents and Licence**
+- Uploaded documents.
+- Admission-related records.
+- Licence application status.
+- Licence expiry information.
+
+## 6.5 Parent Dashboard
+
+The Parent Dashboard provides authorized parents with visibility into relevant learner information.
+
+### Main Responsibilities
+
+- View linked student information.
+- Monitor lesson schedules.
+- Check attendance.
+- Track driving progress.
+- View relevant fee information.
+- Access payment history where authorized.
 - Receive important notifications.
 
-### 5. Parent Dashboard
-
-The parent dashboard provides visibility into relevant student information.
-
-**Planned capabilities:**
-
-- View linked learner information.
-- Monitor driving lesson schedules.
-- Check attendance.
-- Track training progress.
-- View relevant fee and payment information.
-- Receive important updates.
-
-Access to student information must follow the configured parent-student relationship and authorization rules.
+Parent access must always be restricted to correctly linked student accounts.
 
 ---
 
-## 🔄 Core Business Workflows
+# 🔄 7. Core Business Workflows
 
-### Enquiry to Admission
-
-1. A prospective learner submits an enquiry.
-2. Staff receives the enquiry.
-3. Staff contacts the prospective learner.
-4. Course information, fees, and available schedules are communicated.
-5. The learner decides whether to proceed with admission.
-6. Staff completes the admission process.
-7. The student record is created or linked to the existing account.
-8. The student receives access to their dashboard.
-
-### Student Account Management
-
-DriveSaarthi is designed to support both existing and newly admitted learners.
-
-- Staff or owner can register students.
-- Student records are associated with the appropriate school.
-- Existing student accounts can be linked to their admission records.
-- Students can access their dashboard using their registered login credentials.
-- Student information is maintained centrally.
-- Changes made by authorized staff are reflected in the student's portal.
-
-### Lesson Booking
-
-1. Student requests a lesson.
-2. System checks instructor availability.
-3. System checks vehicle availability.
-4. Instructor shift and scheduling rules are validated.
-5. The booking is created if all conditions are satisfied.
-6. The student and relevant instructor can view the booking.
-7. Booking changes and cancellations follow configured business rules.
-
-### Lesson Progress Tracking
-
-1. Instructor conducts the lesson.
-2. Instructor updates attendance.
-3. Instructor records lesson progress.
-4. Practical training information is maintained.
-5. Student dashboard displays the relevant progress.
-6. Staff and owner can access authorized training information.
-
-### Payment Management
-
-1. Student receives course and fee information.
-2. Applicable charges are recorded.
-3. Payments are registered.
-4. Payment history is maintained.
-5. Outstanding balances are calculated.
-6. Authorized users can view relevant financial information.
-
----
-
-## 🛠 Technology Stack
-
-| Layer | Technology | Purpose |
-|---|---|---|
-| Frontend | Next.js 15 | Web application |
-| Programming Language | TypeScript | Type-safe frontend |
-| Styling | Tailwind CSS v4 | Responsive UI |
-| Backend | FastAPI | REST API |
-| Backend Language | Python | Business logic |
-| ORM | SQLAlchemy 2.0 | Database operations |
-| Migrations | Alembic | Database schema management |
-| Validation | Pydantic v2 | Request and response validation |
-| Database | PostgreSQL 16 | Relational data storage |
-| Database Extension | btree_gist | Scheduling exclusion constraints |
-| Authentication | JWT | Token-based authentication |
-| Authorization | RBAC | Role-based access control |
-| API Documentation | OpenAPI / Swagger | API exploration and testing |
-
-### Why This Technology Stack?
-
-**Next.js 15**
-
-Provides a modern React-based frontend architecture with routing, rendering, and scalable application development.
-
-**FastAPI**
-
-Provides a high-performance Python backend with automatic API documentation, validation, and structured endpoint development.
-
-**PostgreSQL 16**
-
-Provides reliable relational data management and transactional consistency for student records, bookings, payments, and operational data.
-
-**SQLAlchemy 2.0**
-
-Provides structured database models and ORM-based database interactions.
-
-**Alembic**
-
-Maintains controlled database schema evolution through versioned migrations.
-
-**Pydantic v2**
-
-Provides validation and serialization for API requests and responses.
-
----
-
-## 🏗 System Architecture
-
-DriveSaarthi follows a frontend-backend-database architecture.
+## 7.1 Enquiry to Admission Workflow
 
 ```mermaid
 flowchart TD
-    A[Users] --> B[Next.js 15 Frontend]
-
-    B --> C[Authentication Layer]
-    C --> D[FastAPI Backend]
-
-    D --> E[API Routers]
-    E --> F[Services and Business Logic]
-
-    F --> G[SQLAlchemy ORM]
-    G --> H[(PostgreSQL 16)]
-
-    H --> I[Alembic Migrations]
-
-    E --> J[Validation and Authorization]
-    J --> K[Role-Based Access Control]
-
-    B --> L[Role-Based Dashboards]
-    L --> M[Owner]
-    L --> N[Staff]
-    L --> O[Instructor]
-    L --> P[Student]
-    L --> Q[Parent]
+    A[Prospective Student] --> B[Submit Enquiry]
+    B --> C[Staff Receives Enquiry]
+    C --> D[Contact Student]
+    D --> E[Share Course and Fee Details]
+    E --> F{Interested?}
+    F -->|No| G[Maintain Enquiry Record]
+    F -->|Yes| H[Start Admission]
+    H --> I[Collect Student Information]
+    I --> J[Upload Documents]
+    J --> K[Create or Link Student Account]
+    K --> L[Activate Student Dashboard]
 ```
 
-### Architecture Components
+## 7.2 Student Account Workflow
 
-**Frontend Layer**
+1. Owner or staff registers a student.
+2. Student information is stored in the database.
+3. The appropriate student account is created or linked.
+4. The student can access the portal using registered credentials.
+5. Staff can update admission and profile information.
+6. Updated information is reflected in authorized student dashboard sections.
+
+The account system should support existing admitted students without requiring invitation tokens when their accounts are properly linked.
+
+## 7.3 Lesson Booking Workflow
+
+```mermaid
+flowchart TD
+    A[Student Requests Lesson] --> B[Check Instructor Availability]
+    B --> C[Check Instructor Shift]
+    C --> D[Check Vehicle Availability]
+    D --> E{All Conditions Valid?}
+    E -->|No| F[Show Booking Conflict]
+    E -->|Yes| G[Create Booking]
+    G --> H[Save to PostgreSQL]
+    H --> I[Update Student Schedule]
+    H --> J[Update Instructor Schedule]
+```
+
+## 7.4 Training Progress Workflow
+
+1. Instructor conducts the lesson.
+2. Instructor records attendance.
+3. Instructor updates the lesson progress.
+4. Feedback is recorded.
+5. Student training history is updated.
+6. Authorized staff and owners can monitor progress.
+7. The student dashboard displays relevant information.
+
+## 7.5 Payment Workflow
+
+1. Course fees are established.
+2. Applicable charges are recorded.
+3. Student makes a payment.
+4. Payment transaction is registered.
+5. Paid and outstanding balances are updated.
+6. Authorized users can view payment history.
+
+---
+
+# 🛠 8. Technology Stack
+
+| Layer | Technology | Purpose |
+|---|---|---|
+| Frontend Framework | Next.js 15 | Web application |
+| Programming Language | TypeScript | Frontend development |
+| Styling | Tailwind CSS v4 | Responsive interface |
+| Backend Framework | FastAPI | REST API |
+| Backend Language | Python | Server-side logic |
+| ORM | SQLAlchemy 2.0 | Database interaction |
+| Migrations | Alembic | Schema versioning |
+| Validation | Pydantic v2 | Data validation |
+| Database | PostgreSQL 16 | Relational storage |
+| Extension | btree_gist | Scheduling constraints |
+| Authentication | JWT | Token authentication |
+| Authorization | RBAC | Role-based permissions |
+| API Documentation | OpenAPI / Swagger | API exploration |
+| Containerization | Docker Compose | Local services |
+
+### Frontend
+
+Next.js 15 provides the application structure, routing, reusable components, and user interfaces.
+
+TypeScript provides type safety, while Tailwind CSS v4 supports responsive and consistent styling.
+
+### Backend
+
+FastAPI provides API endpoints and backend business logic.
+
+SQLAlchemy handles database interactions, Pydantic validates data, and Alembic manages database schema changes.
+
+### Database
+
+PostgreSQL 16 provides relational data storage, transactions, constraints, and reliable scheduling operations.
+
+---
+
+# 🏗 9. System Architecture
+
+DriveSaarthi follows a three-layer architecture.
+
+```mermaid
+flowchart TD
+    A[Users] --> B[Next.js Frontend]
+
+    B --> C[Role-Based Dashboards]
+
+    C --> D[API Communication]
+
+    D --> E[FastAPI Backend]
+
+    E --> F[Authentication and RBAC]
+
+    F --> G[API Routers]
+
+    G --> H[Business Logic and Services]
+
+    H --> I[SQLAlchemy ORM]
+
+    I --> J[(PostgreSQL 16)]
+
+    K[Alembic Migrations] --> J
+
+    C --> L[Owner]
+    C --> M[Staff]
+    C --> N[Instructor]
+    C --> O[Student]
+    C --> P[Parent]
+```
+
+### Frontend Layer
 
 Responsible for:
 
 - User interfaces.
-- Login and registration.
-- Role-specific dashboards.
-- Forms and data visualization.
+- Authentication screens.
+- Role-based dashboards.
+- Forms and tables.
 - API communication.
+- Data visualization.
 - Responsive layouts.
 
-**Backend Layer**
+### Backend Layer
 
 Responsible for:
 
 - Authentication.
 - Authorization.
-- Business rules.
+- Business logic.
 - API endpoints.
 - Request validation.
-- Database operations.
-- Operational workflows.
+- Scheduling rules.
+- Financial operations.
+- Database communication.
 
-**Database Layer**
+### Database Layer
 
 Responsible for:
 
 - Persistent data storage.
-- Relationships between entities.
+- Relationships.
+- Transaction consistency.
 - Data integrity.
-- Transaction management.
-- Scheduling conflict prevention.
+- Scheduling constraints.
+- School-level data isolation.
 
 ---
 
-## 📁 Project Structure
+# 📁 10. Project Directory Structure
 
-The repository is organized into separate frontend and backend applications.
+The project follows a separate frontend and backend structure.
 
 ```text
 DriveSaarthi/
@@ -423,7 +610,7 @@ DriveSaarthi/
 │   │   │       └── vehicles.py
 │   │   │
 │   │   ├── main.py
-│   │   ├── ...
+│   │   └── ...
 │   │
 │   ├── alembic/
 │   │   └── versions/
@@ -443,191 +630,246 @@ DriveSaarthi/
 └── README.md
 ```
 
-*Note: This is a high-level architectural overview. Additional files and directories may exist in the repository.*
+*This represents the high-level structure; additional files and directories may exist.*
 
 ---
 
-## 🗄 Database Architecture
+# 🗄 11. Database Architecture
 
-DriveSaarthi uses PostgreSQL 16 as its primary relational database.
-
-The database is designed to maintain relationships between schools, users, students, instructors, vehicles, bookings, payments, and training records.
+DriveSaarthi uses PostgreSQL 16.
 
 ### Core Database Entities
 
-| Entity | Responsibility |
+| Entity | Description |
 |---|---|
-| Schools | Driving school information |
-| User Profiles | User identity and roles |
-| Students | Learner records |
-| Instructors | Instructor profiles |
-| Vehicles | Car and scooter information |
-| Courses | Course definitions |
+| Schools | School information |
+| User Profiles | User accounts and roles |
+| Students | Student information |
+| Instructors | Instructor information |
+| Vehicles | Car and scooter records |
+| Courses | Driving courses |
 | Bookings | Lesson reservations |
-| Progress | Training and lesson progress |
-| Payments | Financial transactions |
-| Licences | Licence application and expiry records |
+| Progress | Training progress |
+| Payments | Payment transactions |
+| Licences | Licence-related records |
 | Notifications | User notifications |
-| Files | Document management |
+| Files | Uploaded documents |
 
 ### Database Integrity
 
-The platform uses PostgreSQL constraints and transactional database operations to maintain data consistency.
+PostgreSQL provides:
 
-**Important database capability:**
+- Primary key constraints.
+- Foreign key relationships.
+- Unique constraints.
+- Check constraints.
+- Transaction management.
+- Indexing.
+- Exclusion constraints.
 
-`btree_gist` exclusion constraints are intended to prevent overlapping reservations for shared scheduling resources.
+### Double Booking Prevention
 
-This provides database-level protection against double booking rather than relying exclusively on frontend validation.
+The `btree_gist` PostgreSQL extension supports exclusion constraints that can prevent overlapping reservations for shared scheduling resources.
 
-### Database Migrations
+This is important because frontend validation alone cannot reliably prevent two simultaneous booking requests from creating conflicting reservations.
 
-Alembic manages database changes through version-controlled migration files.
-
-Known initial migration files include:
-
-- `0001_initial_schema.py`
-- `0002_drop_school_optional_columns.py`
-
-Additional migrations are used as the application evolves.
-
-Always apply pending migrations before running a new application version.
+The database must remain the final authority for scheduling integrity.
 
 ---
 
-## 🔐 Authentication and Security
+# 🔐 12. Authentication and Authorization
 
 DriveSaarthi uses token-based authentication and role-based authorization.
 
 ### Supported Roles
 
-| Role | Access |
+| Role | Access Level |
 |---|---|
-| Owner | Overall school management |
+| Owner | Complete authorized school administration |
 | Staff | Administrative operations |
-| Instructor | Assigned training operations |
-| Student | Personal learner dashboard |
-| Parent | Authorized linked learner information |
+| Instructor | Assigned training and lesson operations |
+| Student | Personal student information |
+| Parent | Authorized linked student information |
 
-### Security Features
+### Authentication Capabilities
 
-- JWT-based authentication.
-- Access and refresh token support.
+- JWT access tokens.
+- Refresh token support.
+- Login and logout.
+- Protected routes.
 - Role-based authorization.
-- Protected API endpoints.
-- Request validation using Pydantic.
-- Database-level integrity constraints.
+- Backend permission checks.
 - School-level data isolation.
-- Controlled file uploads.
-- Environment-based configuration.
-- Production-aware API documentation settings.
 
-### Important Security Practices
-
-- Never commit `.env` files.
-- Never expose private signing keys or database credentials.
-- Use strong production secrets.
-- Validate permissions on the backend.
-- Do not rely only on frontend route protection.
-- Verify school ownership and resource access for sensitive operations.
-- Use HTTPS in production.
-- Keep development seed credentials out of production.
+Every protected backend operation must independently validate the authenticated user's permissions.
 
 ---
 
-## 💻 Installation and Setup
+# 💻 13. Prerequisites
 
-### Prerequisites
-
-Install the following before starting:
+Before installing DriveSaarthi, ensure the following software is available.
 
 | Software | Requirement |
 |---|---|
 | Python | Compatible with backend dependencies |
 | Node.js | Compatible with Next.js 15 |
-| npm | Package management |
+| npm | Node package manager |
 | PostgreSQL | Version 16 |
 | Git | Version control |
-| Docker | Optional database container management |
+| Docker Desktop | Optional, for database containers |
+| PowerShell | Windows command-line environment |
+
+Verify installations:
+
+```powershell
+python --version
+node --version
+npm --version
+git --version
+docker --version
+```
+
+Check PostgreSQL availability if installed locally:
+
+```powershell
+psql --version
+```
+
+---
+
+# ⚙ 14. Installation and Setup
+
+Follow these instructions to install DriveSaarthi on Windows.
 
 ### Step 1: Clone the Repository
 
-```bash
+```powershell
 git clone <YOUR_REPOSITORY_URL>
-cd DriveSaarthi
+
+cd D:\DriveSaarthi
 ```
 
-Replace the repository URL with your actual Git repository URL.
+Replace `<YOUR_REPOSITORY_URL>` with the actual repository URL.
+
+If the project is already available locally, simply open PowerShell in:
+
+```powershell
+cd D:\DriveSaarthi
+```
 
 ### Step 2: Start PostgreSQL
 
-If the repository's Docker Compose configuration provides the PostgreSQL service:
+If PostgreSQL is configured through Docker Compose:
 
-```bash
+```powershell
 docker compose up -d
 ```
 
-Alternatively, use an existing PostgreSQL 16 installation and configure its connection URL in the backend environment.
-
-### Step 3: Configure the Backend
+Verify running containers:
 
 ```powershell
-cd backend
+docker compose ps
+```
 
+If using a separately installed PostgreSQL server, make sure it is running and accessible.
+
+### Step 3: Set Up the Backend
+
+Navigate to the backend:
+
+```powershell
+cd D:\DriveSaarthi\backend
+```
+
+Create a Python virtual environment:
+
+```powershell
 python -m venv .venv
+```
 
+Activate it:
+
+```powershell
 .venv\Scripts\activate
+```
 
+Install backend dependencies:
+
+```powershell
 pip install -r requirements.txt
 ```
 
-### Step 4: Configure Environment Variables
+### Step 4: Configure Backend Environment
 
-Create the backend environment file using the repository's configuration template or the documented backend settings.
+Create the backend `.env` file according to the actual project configuration.
 
-Configure the database connection and required authentication settings before starting the application.
+For example, if the repository uses a root `.env.example`:
+
+```powershell
+Copy-Item ..\.env.example .env
+```
+
+Edit the file and configure the database and authentication settings.
 
 ### Step 5: Apply Database Migrations
+
+From the backend directory:
 
 ```powershell
 alembic upgrade head
 ```
 
-### Step 6: Start the Backend
+### Step 6: Load Development Seed Data
 
-From the `backend` directory:
+If the seed module is configured:
+
+```powershell
+python -m app.db_seed
+```
+
+This creates the sample school and role accounts for local development.
+
+### Step 7: Start the Backend
 
 ```powershell
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
 
-Backend:
+The backend should now be accessible at:
 
 `http://localhost:8000`
 
-### Step 7: Configure and Start the Frontend
+### Step 8: Install Frontend Dependencies
 
-Open another terminal:
+Open another PowerShell terminal:
 
 ```powershell
-cd frontend
+cd D:\DriveSaarthi\frontend
+```
 
+Install packages:
+
+```powershell
 npm install
+```
 
+### Step 9: Start the Frontend
+
+```powershell
 npm run dev -- --port 3001
 ```
 
-Frontend:
+The frontend should now be accessible at:
 
 `http://localhost:3001`
 
 ---
 
-## ⚙ Environment Configuration
+# ▶️ 15. Environment Configuration
 
-The backend requires environment-based configuration.
+DriveSaarthi requires environment-based configuration for database connections, authentication, and application settings.
 
-At minimum, configure the database connection and the authentication settings required by the active backend configuration.
+### Backend Configuration
 
 Example database configuration:
 
@@ -635,35 +877,47 @@ Example database configuration:
 DATABASE_URL=postgresql+psycopg://username:password@localhost:5432/drivesaarthi
 ```
 
-Example authentication secret configuration, where applicable:
+Example JWT secret configuration, if required by the active authentication implementation:
 
 ```env
 JWT_SECRET_KEY=replace_with_a_secure_secret
 ```
 
-Other configuration areas supported by the backend include:
+Additional configuration may include:
 
-- API prefix configuration.
-- CORS allowed origins.
-- JWT signing algorithms.
-- Authentication provider/JWKS settings.
-- Supabase integration settings, where enabled.
+- Application environment.
+- API prefix.
+- CORS origins.
+- JWT algorithm.
+- Token expiration settings.
+- Supabase authentication settings, where enabled.
 - Storage configuration.
-- Upload size limits.
-- Production and development settings.
+- File upload limits.
+- Database connection settings.
 
-**Important:** The exact environment variable names and required values must match the backend settings implementation. Refer to the actual environment template and settings module rather than copying example names blindly.
+### Frontend Configuration
 
-Never use the example credentials or secrets in production.
+Configure the frontend environment variables according to the actual frontend configuration.
+
+For example, the backend API base URL may be:
+
+```env
+NEXT_PUBLIC_API_URL=http://localhost:8000
+```
+
+**Important:** The variable names shown are examples. Confirm the actual names used in the frontend and backend source code before configuring them. Never commit real credentials or secrets.
 
 ---
 
-## 🌱 Database Migrations and Seeding
+# 🗃 16. Database Migrations and Seed Data
+
+Alembic manages database schema changes.
+
+Run commands from the backend directory.
 
 ### Apply All Migrations
 
 ```powershell
-cd backend
 alembic upgrade head
 ```
 
@@ -685,306 +939,634 @@ alembic history
 alembic revision --autogenerate -m "describe_database_change"
 ```
 
-Review the generated migration before applying it.
+Always review generated migrations before applying them.
 
-### Apply Seed Data
-
-For environments where the Phase 1 seed module is available:
+### Load Development Seed Data
 
 ```powershell
 python -m app.db_seed
 ```
 
-The seed process is intended for local development and testing.
-
-Do not run development seed data against production without reviewing its behavior.
+Seed data should be used only in an appropriate development or test environment.
 
 ---
 
-## 🌐 API Documentation
+# 🚀 17. How to Run the Project
 
-The backend provides REST API endpoints through FastAPI.
+This section explains the exact commands required to run the complete DriveSaarthi application.
 
-### Backend URLs
+**Important:** Backend and frontend must run in separate PowerShell terminals.
 
-| Resource | URL |
+## 17.1 Start PostgreSQL
+
+Open PowerShell:
+
+```powershell
+cd D:\DriveSaarthi
+
+docker compose up -d
+```
+
+Verify:
+
+```powershell
+docker compose ps
+```
+
+## 17.2 Run Backend — Terminal 1
+
+Open the first PowerShell terminal.
+
+Execute:
+
+```powershell
+cd D:\DriveSaarthi\backend
+```
+
+Activate the virtual environment:
+
+```powershell
+.venv\Scripts\activate
+```
+
+Start the FastAPI development server:
+
+```powershell
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+<details>
+<summary><strong>Backend server information</strong></summary>
+
+- Framework: FastAPI
+- Host: `127.0.0.1`
+- Port: `8000`
+- Development mode: Enabled
+- Auto reload: Enabled
+
+Backend URL:
+
+http://localhost:8000
+
+Swagger API documentation:
+
+http://localhost:8000/docs
+
+ReDoc documentation:
+
+http://localhost:8000/redoc
+
+</details>
+
+Keep this terminal running.
+
+## 17.3 Run Frontend — Terminal 2
+
+Open a second PowerShell terminal.
+
+Execute:
+
+```powershell
+cd D:\DriveSaarthi\frontend
+```
+
+Start the Next.js development server:
+
+```powershell
+npm run dev -- --port 3001
+```
+
+<details>
+<summary><strong>Frontend server information</strong></summary>
+
+- Framework: Next.js 15
+- Port: `3001`
+- Development mode: Enabled
+
+Frontend URL:
+
+http://localhost:3001
+
+</details>
+
+Keep this terminal running.
+
+## 17.4 Access DriveSaarthi
+
+Open your browser and visit:
+
+| Application | URL |
 |---|---|
-| Backend | `http://localhost:8000` |
-| Health Check | `/health` |
-| Database Health | `/health/db` |
-| API Base Prefix | `/api/v1` |
-| Swagger Documentation | `/docs` |
-| OpenAPI Schema | `/openapi.json` |
+| DriveSaarthi Frontend | http://localhost:3001 |
+| Backend API | http://localhost:8000 |
+| Swagger Documentation | http://localhost:8000/docs |
+| ReDoc Documentation | http://localhost:8000/redoc |
+| Backend Health Check | http://localhost:8000/health |
+| Database Health Check | http://localhost:8000/health/db |
 
-Swagger documentation is available when enabled by the active application configuration. Production environments may disable interactive documentation.
+The health-check paths must be enabled in the running backend configuration.
 
-### API Modules
+## 17.5 Quick Start Commands
 
-The backend includes API modules for:
+Once dependencies, environment variables, and database migrations are configured, use the following commands whenever you want to restart the application.
 
-- Authentication and authorization.
-- Student management.
-- Instructor management.
-- Course management.
-- Vehicle management.
-- Lesson bookings.
-- Training progress.
-- Payments.
-- Driving licences.
-- Notifications.
-- Reports.
-- School management.
-- File management.
+**Backend — First Terminal**
 
-For exact endpoint paths, request schemas, and response formats, use the generated Swagger documentation.
+```powershell
+cd D:\DriveSaarthi\backend
+
+.venv\Scripts\activate
+
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+**Frontend — Second Terminal**
+
+```powershell
+cd D:\DriveSaarthi\frontend
+
+npm run dev -- --port 3001
+```
+
+**Database — Only when it is not already running**
+
+```powershell
+cd D:\DriveSaarthi
+
+docker compose up -d
+```
+
+## 17.6 Stop the Application
+
+To stop the backend:
+
+```text
+CTRL + C
+```
+
+To stop the frontend:
+
+```text
+CTRL + C
+```
+
+To stop the PostgreSQL Docker services:
+
+```powershell
+docker compose down
+```
+
+Note: `docker compose down` stops the containers but does not normally delete named database volumes. Do not use `-v` unless you intentionally want to delete the associated persistent data.
 
 ---
 
-## 🧪 Testing and Quality Assurance
+# 🔑 18. Sample Login Accounts
 
-Testing is essential for ensuring that operational workflows remain reliable.
+The Phase 1 development seed script is intended to create sample accounts for local testing.
 
-### Backend Tests
+Seed source:
 
-From the backend directory:
+`database/seeds/seed_phase1.py`
+
+Seed command:
+
+```powershell
+python -m app.db_seed
+```
+
+### Development Sample Credentials
+
+| Role | Email | Password |
+|---|---|---|
+| Owner | owner@firstgear.in | Owner@123 |
+| Staff | staff@firstgear.in | Staff@123 |
+| Instructor | instructor@firstgear.in | Instructor@123 |
+| Student | student@firstgear.in | Student@123 |
+| Parent | parent@firstgear.in | Parent@123 |
+
+**Security Warning:** These are development-only sample credentials. Verify that the seed script creates these exact accounts and that the configured authentication provider supports these credentials. Never use them in production.
+
+---
+
+# 🌐 19. API Documentation
+
+DriveSaarthi uses FastAPI to expose REST API endpoints.
+
+### API Base URL
+
+```text
+http://localhost:8000/api/v1
+```
+
+### Available API Modules
+
+| Module | Responsibility |
+|---|---|
+| Authentication | Login, registration, tokens |
+| Students | Student records and management |
+| Instructors | Instructor profiles and assignments |
+| Courses | Course management |
+| Vehicles | Vehicle records and availability |
+| Bookings | Lesson reservations |
+| Progress | Driving training records |
+| Payments | Payment and billing operations |
+| Licences | Licence tracking |
+| Notifications | User notifications |
+| Reports | Operational reporting |
+| Schools | School information |
+| Files | Document management |
+
+### Interactive API Documentation
+
+Swagger:
+
+http://localhost:8000/docs
+
+ReDoc:
+
+http://localhost:8000/redoc
+
+The generated API documentation provides available endpoints, request parameters, schemas, and response information.
+
+---
+
+# 🧪 20. Testing and Quality Assurance
+
+Testing helps ensure the reliability and consistency of the application.
+
+### Backend Testing
+
+Navigate to the backend:
+
+```powershell
+cd D:\DriveSaarthi\backend
+```
+
+Activate the environment:
+
+```powershell
+.venv\Scripts\activate
+```
+
+Run the complete test suite:
 
 ```powershell
 pytest
 ```
 
-Run individual test files:
+Run authentication and authorization tests:
 
 ```powershell
 pytest tests/test_auth_and_rbac.py
 ```
 
+Run domain workflow tests:
+
 ```powershell
 pytest tests/test_domain_workflows.py
 ```
 
-### Important Testing Areas
-
-**Authentication**
-
-- Valid login.
-- Invalid credentials.
-- Token validation.
-- Refresh token handling.
-- Unauthorized access.
-
-**Role-Based Access Control**
-
-- Owner permissions.
-- Staff permissions.
-- Instructor permissions.
-- Student permissions.
-- Parent permissions.
-
-**Business Workflows**
-
-- Student creation and updates.
-- Instructor assignments.
-- Booking validation.
-- Vehicle allocation.
-- Payment handling.
-- Training progress updates.
-
-**Database Integrity**
-
-- Migration consistency.
-- Relationship validation.
-- Duplicate booking prevention.
-- Transaction consistency.
-- School-level data isolation.
-
-**Frontend Quality**
+### Frontend TypeScript Check
 
 ```powershell
-cd frontend
+cd D:\DriveSaarthi\frontend
 
 npx tsc --noEmit
 ```
 
-Production build:
+### Frontend Production Build
 
 ```powershell
 npm run build
 ```
 
+### Important Testing Areas
+
+- Login and authentication.
+- JWT validation.
+- Role-based permissions.
+- Student registration.
+- Admission workflows.
+- Instructor assignments.
+- Vehicle availability.
+- Lesson scheduling.
+- Double-booking prevention.
+- Payment calculations.
+- Student progress updates.
+- Licence tracking.
+- Parent-student access.
+- Database migration consistency.
+- Cross-role data synchronization.
+
 ---
 
-## 🗺 Development Roadmap
+# 🗺 21. Development Roadmap
 
-DriveSaarthi is being developed in structured phases.
+DriveSaarthi is organized into six development phases.
 
-### Phase 1 — Foundation and Authentication
+## Phase 1 — Foundation and Authentication
 
-- [x] Frontend and backend project foundations.
-- [x] FastAPI application foundation.
-- [x] PostgreSQL and Alembic integration.
-- [x] Initial database migrations.
-- [x] Authentication and authorization foundation.
-- [x] Role-specific application architecture.
-- [ ] Complete end-to-end validation of every role dashboard.
+- [x] Frontend and backend foundation.
+- [x] PostgreSQL database integration.
+- [x] Alembic migration foundation.
+- [x] Authentication foundation.
+- [x] Role-based architecture.
+- [ ] Complete end-to-end dashboard validation.
 
-### Phase 2 — School Operations and Student Management
+## Phase 2 — Enquiries and School Operations
 
-- [x] Backend API foundations for students.
-- [x] Backend API foundations for instructors.
-- [x] Backend API foundations for courses.
+- [x] Student API foundation.
+- [x] Instructor API foundation.
+- [x] Course API foundation.
 - [ ] Complete enquiry management.
-- [ ] Complete trial management.
-- [ ] Complete student admission workflows.
-- [ ] Document uploads and signature management.
-- [ ] Complete instructor and vehicle management.
-- [ ] End-to-end workflow validation.
+- [ ] Trial management.
+- [ ] Student admission workflows.
+- [ ] Document upload and signature management.
+- [ ] Complete instructor management.
+- [ ] Complete vehicle management.
+- [ ] End-to-end workflow testing.
 
-### Phase 3 — Lesson Booking and Scheduling
+## Phase 3 — Lesson Booking and Scheduling
 
 - [x] Booking API foundation.
 - [ ] Instructor shift validation.
 - [ ] Vehicle availability validation.
-- [ ] Database-level double-booking protection.
-- [ ] Rescheduling workflow.
+- [ ] Database exclusion constraints.
+- [ ] Rescheduling.
 - [ ] Three-hour late-cancellation rule.
 - [ ] Booking notifications.
 
-### Phase 4 — Training and Financial Management
+## Phase 4 — Training and Financial Management
 
 - [x] Progress API foundation.
 - [x] Payment API foundation.
-- [ ] Complete lesson progress tracking.
+- [ ] Complete practical training tracking.
 - [ ] Simulator and theory tracking.
 - [ ] Itemized GST billing.
-- [ ] Government fee tracking.
+- [ ] Government fee management.
 - [ ] Payment reconciliation.
 - [ ] Instructor payment calculations.
 
-### Phase 5 — Licence and Vehicle Management
+## Phase 5 — Licence and Vehicle Management
 
 - [x] Licence API foundation.
 - [ ] Licence application tracking.
-- [ ] Thirty-day driving test rule.
+- [ ] Thirty-day test-related rule.
 - [ ] Six-month expiry tracking.
 - [ ] Automated reminders.
-- [ ] Vehicle maintenance records.
-- [ ] Vehicle servicing and care alerts.
+- [ ] Vehicle servicing records.
+- [ ] Maintenance alerts.
 
-### Phase 6 — Reporting and Analytics
+## Phase 6 — Reporting and Analytics
 
 - [x] Reports API foundation.
-- [ ] Complete owner analytics dashboard.
+- [ ] Complete owner analytics.
+- [ ] Admission reports.
 - [ ] Revenue reports.
-- [ ] Admission and enquiry reports.
 - [ ] Instructor performance reports.
 - [ ] Vehicle utilization reports.
 - [ ] Student practice tests.
 - [ ] Final operational reporting.
 
-*Roadmap checkboxes indicate development foundations and planned completion milestones, not a guarantee that every related workflow is production-ready.*
+*Checkboxes indicate development foundations and planned milestones. They do not independently establish production readiness.*
 
 ---
 
-## 📋 Important Business Rules
+# 📋 22. Important Business Rules
 
-The application is designed around the following operational rules.
-
-| Business Area | Rule |
+| Area | Business Rule |
 |---|---|
-| Student Management | Each learner must be associated with the appropriate school |
-| Authentication | Users receive access according to their assigned role |
-| Instructor Assignment | Instructor availability must be validated |
-| Vehicle Assignment | Vehicle availability must be validated |
+| Student Management | Students must belong to the appropriate school |
+| User Authentication | Access must follow assigned roles |
+| Admission | Existing student records should be reusable |
+| Instructor Assignment | Instructor availability must be checked |
+| Vehicle Assignment | Vehicle availability must be checked |
 | Lesson Booking | Overlapping reservations must be prevented |
-| Cancellation | A three-hour late-cancellation rule is planned |
-| Licence Tracking | A 30-day test-related rule is planned |
-| Licence Expiry | Six-month expiry tracking is planned |
-| Payments | Financial transactions must be recorded accurately |
-| Parent Access | Parent access must be limited to authorized linked students |
-| Database Changes | Schema changes must be version-controlled through Alembic |
+| Cancellation | Three-hour late-cancellation rule |
+| Licence Testing | Thirty-day test-related rule |
+| Licence Expiry | Six-month expiry tracking |
+| Payments | All financial transactions must be recorded |
+| Parent Access | Access restricted to linked students |
+| Database | All schema changes managed through migrations |
 
-Business rules must be enforced by the backend and database wherever applicable, not merely through frontend validation.
+Business rules should be enforced by backend services and database constraints rather than relying solely on frontend validation.
 
 ---
 
-## 🚀 Future Enhancements
+# 🛡 23. Security Considerations
+
+DriveSaarthi is designed to follow secure application development practices.
+
+### Security Measures
+
+- JWT-based authentication.
+- Access and refresh token management.
+- Role-based access control.
+- Backend authorization.
+- School-level data isolation.
+- Secure password handling.
+- Request validation.
+- Database integrity constraints.
+- Protected document access.
+- Environment variable management.
+- Production HTTPS configuration.
+- Controlled API access.
+
+### Important Practices
+
+1. Never upload `.env` files to GitHub.
+2. Never expose database credentials.
+3. Use strong production secrets.
+4. Validate every protected backend endpoint.
+5. Verify ownership before returning student or financial records.
+6. Restrict parent access to authorized students.
+7. Keep production and development data separate.
+8. Back up the database regularly.
+
+---
+
+# 🚀 24. Future Enhancements
 
 Potential future improvements include:
 
-- WhatsApp notifications for students and parents.
-- SMS and email reminders.
-- Online payment gateway integration.
-- Digital admission forms.
+- WhatsApp notifications.
+- SMS reminders.
+- Email notifications.
+- Online payment gateway.
 - Automated receipt generation.
-- Advanced driving performance analytics.
-- Vehicle maintenance scheduling.
+- Digital admission forms.
+- Mobile application for students.
+- Mobile application for instructors.
+- Advanced performance analytics.
+- Vehicle maintenance automation.
 - Instructor attendance management.
-- Student mobile application.
 - Online driving theory examinations.
-- Interactive operational reports.
-- Automated licence-related notifications.
-- Multi-branch driving school management.
-
-These enhancements can be introduced incrementally without compromising the existing architecture.
+- Automated licence reminders.
+- Multi-branch school management.
 
 ---
 
-## 🤝 Contributing
+# 🔧 25. Troubleshooting
+
+### Problem 1: Backend Database Connection Failed
+
+**Possible causes:**
+- PostgreSQL is not running.
+- Incorrect database URL.
+- Database does not exist.
+- Invalid credentials.
+
+**Solution:**
+
+```powershell
+docker compose ps
+```
+
+Check the backend `.env` configuration and verify that PostgreSQL is accessible.
+
+### Problem 2: Database Schema Is Out of Sync
+
+Error:
+
+```text
+Database schema is out of sync with the running API version.
+Please apply pending database migrations.
+```
+
+**Solution:**
+
+```powershell
+cd D:\DriveSaarthi\backend
+
+.venv\Scripts\activate
+
+alembic upgrade head
+```
+
+Restart the backend after successful migration.
+
+### Problem 3: Python Module Not Found
+
+**Solution:**
+
+```powershell
+cd D:\DriveSaarthi\backend
+
+.venv\Scripts\activate
+
+pip install -r requirements.txt
+```
+
+### Problem 4: Frontend Dependencies Missing
+
+**Solution:**
+
+```powershell
+cd D:\DriveSaarthi\frontend
+
+npm install
+```
+
+### Problem 5: Port Already in Use
+
+If port 8000 or 3001 is already occupied, identify the process:
+
+```powershell
+netstat -ano | findstr :8000
+```
+
+For frontend:
+
+```powershell
+netstat -ano | findstr :3001
+```
+
+Stop the unwanted process only after confirming its PID and purpose.
+
+### Problem 6: Frontend Cannot Connect to Backend
+
+Check:
+
+- Backend server is running.
+- API URL is configured correctly.
+- CORS origins include the frontend development URL.
+- Backend API endpoints are accessible.
+- Authentication configuration is correct.
+
+### Problem 7: Login Not Working
+
+Check:
+
+- The account exists.
+- Credentials are correct.
+- The user is assigned the expected role.
+- The account is properly linked to the student or staff record.
+- The authentication provider is configured.
+- The frontend and backend use compatible authentication flows.
+
+---
+
+# 🤝 26. Contributing
 
 Contributions and improvements are welcome.
 
 ### Development Guidelines
 
-1. Work on a separate feature branch.
-2. Follow existing frontend and backend coding conventions.
-3. Keep database changes inside Alembic migrations.
-4. Validate permissions for every protected API.
+1. Create a separate feature branch.
+2. Follow existing code conventions.
+3. Keep frontend and backend responsibilities separate.
+4. Use Alembic for database changes.
 5. Add tests for new business logic.
-6. Run backend tests before submitting changes.
-7. Run TypeScript checks and production builds.
-8. Never commit credentials or environment files.
-9. Document important architectural changes.
+6. Validate role permissions.
+7. Run backend tests.
+8. Run TypeScript checks.
+9. Verify production builds.
+10. Never commit private credentials.
 
-### Suggested Branch Naming
+### Suggested Branch Names
 
 ```text
 feature/student-dashboard
 feature/lesson-booking
 feature/payment-management
 feature/licence-tracking
+feature/instructor-management
 bugfix/authentication
 bugfix/database-migration
 ```
 
 ---
 
-## 📌 Project Information
+# 📌 27. Project Information
 
-| Detail | Information |
+| Information | Details |
 |---|---|
 | Project Name | DriveSaarthi |
 | Organization | FirstGear Driving School |
 | Location | Pune, Maharashtra, India |
-| Project Type | Driving School Management System |
+| Project Category | Driving School Management System |
+| Application Type | Full-Stack Web Application |
 | Frontend | Next.js 15 |
 | Backend | FastAPI |
 | Database | PostgreSQL 16 |
-| Architecture | Full-Stack Web Application |
+| ORM | SQLAlchemy 2.0 |
+| Migration Tool | Alembic |
+| Authentication | JWT / Role-Based Access Control |
 | Development Status | Active Development |
 
 ---
 
-## 📄 License
+# ❤️ 28. Acknowledgements
 
-A license has not yet been specified for this repository.
+DriveSaarthi is built around the vision of making driving school management more organized, transparent, efficient, and accessible.
 
-Add an appropriate `LICENSE` file before distributing the project publicly.
+By bringing students, parents, instructors, administrative staff, and owners together through one centralized platform, DriveSaarthi aims to simplify everyday operations and improve the overall learner experience.
 
----
+### DriveSaarthi
 
-## ❤️ Acknowledgements
+**Your Journey. Your Learning. Our Responsibility.**
 
-DriveSaarthi is designed to simplify driving school operations by connecting learners, instructors, administrative staff, parents, and school owners through one centralized digital platform.
+*Making Driving School Management Smarter, Simpler, and More Connected.*  
 
-**DriveSaarthi — Making Driving School Management Smarter, Simpler, and More Connected.**
 
+             Made with love ❤️ — 6745
